@@ -102,6 +102,8 @@ void D3D12FragmentDecompiler::insertConstants(std::stringstream & OS)
 {
 	OS << "cbuffer CONSTANT : register(b2)\n";
 	OS << "{\n";
+	if (!properties.constant_offsets.empty())
+		OS << "\tfloat4 fc[" << properties.constant_offsets.size() << "];\n";
 	for (const ParamType &PT : m_parr.params[PF_PARAM_UNIFORM])
 	{
 		if (PT.type == "sampler1D" || PT.type == "sampler2D" || PT.type == "samplerCube" || PT.type == "sampler3D")
@@ -110,6 +112,8 @@ void D3D12FragmentDecompiler::insertConstants(std::stringstream & OS)
 			OS << "	" << PT.type << " " << PI.name << ";\n";
 	}
 	OS << "};\n\n";
+	if (!properties.constant_offsets.empty())
+		OS << "#define _fetch_constant(x) fc[x]\n\n";
 
 	for (const ParamType &PT : m_parr.params[PF_PARAM_UNIFORM])
 	{

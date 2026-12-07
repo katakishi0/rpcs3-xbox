@@ -205,14 +205,37 @@ void D3D12GSRender::prepare_render_targets(ID3D12GraphicsCommandList *copycmdlis
 	if (layout.raster_type != rsx::surface_raster_type::linear)
 		fmt::throw_exception("D3D12 surface coherence requires a linear guest raster layout");
 
-	// Conservative alias policy: commit old surfaces before changing the
-	// framebuffer layout, then restore replacements from coherent guest RAM.
-	// This avoids unordered old/new GPU aliases overwriting one another.
-	while (!m_watched_surfaces.empty())
+	// A framebuffer switch is not a CPU write. Keep compatible GPU-owned
+	// surfaces resident; only conflicting aliases must be committed to RAM.
+	const UINT samples = rsx::d3d12_sample_count(layout.aa_mode);
+	const u64 rows = u64(layout.height) * (samples > 1 ? samples / 2 : 1);
+	u64 resident_bytes = 0;
+	for (const auto& [key, record] : m_watched_surfaces)
+		resident_bytes += u64(record.pitch) * record.resource->GetDesc().Height *
+			(record.resource->GetDesc().SampleDesc.Count > 1 ? record.resource->GetDesc().SampleDesc.Count / 2 : 1);
+	const bool trim = resident_bytes > 256ull * 1024 * 1024 || m_watched_surfaces.size() > 64;
+	std::vector<u32> retire;
+	for (const auto& [key, record] : m_watched_surfaces)
 	{
-		const auto address = m_watched_surfaces.begin()->second.address;
-		synchronize_surface_memory(address, 1, true);
+		const auto desc = record.resource->GetDesc();
+		const u64 old_size = u64(record.pitch) * desc.Height * (desc.SampleDesc.Count > 1 ? desc.SampleDesc.Count / 2 : 1);
+		bool conflict = false, reused = false;
+		const auto consider = [&](u32 address, u32 pitch, bool depth)
+		{
+			if (!address || u64(record.address) >= u64(address) + u64(pitch) * rows || u64(address) >= u64(record.address) + old_size) return;
+			const bool compatible = address == record.address && record.is_depth == depth && record.pitch == pitch &&
+				desc.Width == layout.width && desc.Height == layout.height && desc.SampleDesc.Count == samples &&
+				(depth ? record.depth == layout.depth_format : record.color == layout.color_format);
+			reused |= compatible;
+			conflict |= !compatible;
+		};
+		for (auto slot : rsx::utility::get_d3d12_rtt_indexes(layout.target)) consider(layout.color_addresses[slot], layout.actual_color_pitch[slot], false);
+		consider(layout.zeta_address, layout.actual_zeta_pitch, true);
+		if (conflict || (trim && !reused)) retire.push_back(record.address);
 	}
+	for (u32 address : retire) synchronize_surface_memory(address, 1, true);
+	std::vector<u64> preserved;
+	for (const auto& [key, record] : m_watched_surfaces) preserved.push_back(key);
 	m_targets_dirty = false;
 	m_ctx->graphics_state.clear(rsx::pipeline_state::rtt_config_dirty);
 	switch (layout.aa_mode)
@@ -236,7 +259,7 @@ void D3D12GSRender::prepare_render_targets(ID3D12GraphicsCommandList *copycmdlis
 	m_framebuffer_layout = layout;
 	m_targets_bound = true;
 	watch_bound_surfaces(false);
-	restore_bound_surfaces();
+	restore_bound_surfaces(preserved);
 
 	// write descriptors
 	DXGI_FORMAT dxgi_format = get_color_surface_format(m_ctx->register_state->surface_color());
@@ -268,10 +291,11 @@ void D3D12GSRender::prepare_render_targets(ID3D12GraphicsCommandList *copycmdlis
 	m_device->CreateDepthStencilView(std::get<1>(m_rtts.m_bound_depth_stencil), &depth_stencil_view_desc, m_rtts.current_ds_handle);
 }
 
-void D3D12GSRender::restore_bound_surfaces()
+void D3D12GSRender::restore_bound_surfaces(std::span<const u64> preserved)
 {
 	for (const auto& [key, record] : m_watched_surfaces)
 	{
+		if (std::find(preserved.begin(), preserved.end(), key) != preserved.end()) continue;
 		const auto desc = record.resource->GetDesc();
 		const u32 sx = desc.SampleDesc.Count > 1 ? 2 : 1;
 		const u32 sy = desc.SampleDesc.Count > 1 ? desc.SampleDesc.Count / 2 : 1;

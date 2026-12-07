@@ -1,0 +1,45 @@
+#Requires -Version 5.1
+param(
+    [Parameter(Mandatory)][string]$FirmwarePath,
+    [Parameter(Mandatory)][string]$GamePackagePath,
+    [Parameter(Mandatory)][string]$RuntimePackagePath,
+    [string]$BuildDirectory,
+    [string]$OutputDirectory,
+    [string]$InputScript,
+    [string]$ReuseRun,
+    [ValidateRange(15,600)][int]$Seconds = 180,
+    [string]$Python = 'python',
+    [switch]$SkipBuild
+)
+$ErrorActionPreference = 'Stop'
+$repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+if (!$BuildDirectory) { $BuildDirectory = Join-Path $repo 'build-native-d3d12\core' }
+if (!$OutputDirectory) { $OutputDirectory = Join-Path $repo 'build-native-d3d12\gameplay' }
+$buildRoot = (Resolve-Path -LiteralPath $BuildDirectory).Path
+$arguments = @((Join-Path $PSScriptRoot 'diagnostics\gameplay.py'),
+    '--firmware', (Resolve-Path -LiteralPath $FirmwarePath).Path,
+    '--package', (Resolve-Path -LiteralPath $GamePackagePath).Path,
+    '--runtime', (Resolve-Path -LiteralPath $RuntimePackagePath).Path,
+    '--executable', (Join-Path $buildRoot 'bin\rpcs3_uwp_gameplay.exe'),
+    '--output', [IO.Path]::GetFullPath($OutputDirectory), '--seconds', "$Seconds")
+if (!$SkipBuild) {
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    if (!$vs) { throw 'Visual Studio C++ x64 was not found' }
+    $cmake = (Get-Command cmake.exe -ErrorAction Stop).Source
+    $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+    if (($vcvars + $cmake + $buildRoot) -match '[%\r\n]') { throw 'Unsupported character in build path' }
+    $command = Join-Path $buildRoot ('build-gameplay-' + [guid]::NewGuid().ToString('N') + '.cmd')
+    @"
+@echo off
+call "$vcvars" >nul
+if errorlevel 1 exit /b %errorlevel%
+"$cmake" --build "$buildRoot" --target rpcs3_uwp_gameplay --parallel 4
+exit /b %errorlevel%
+"@ | Set-Content -LiteralPath $command -Encoding ASCII
+    $arguments += @('--build-command', $command)
+}
+if ($InputScript) { $arguments += @('--input-script', (Resolve-Path -LiteralPath $InputScript).Path) }
+if ($ReuseRun) { $arguments += @('--reuse-run', (Resolve-Path -LiteralPath $ReuseRun).Path) }
+& $Python @arguments
+exit $LASTEXITCODE

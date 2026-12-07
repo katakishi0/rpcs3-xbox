@@ -1,0 +1,7 @@
+# Seconds after Emu.IsRunning. Timings require visual phase confirmation.
+25 start 1800
+45 cross 1500
+60 right 18000
+85 cross+right 1500
+90 right 25000
+125 right 20000

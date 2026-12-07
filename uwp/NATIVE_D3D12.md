@@ -188,3 +188,111 @@ VK_ERROR_INITIALIZATION_FAILED. Packaged Vulkan device creation, switching
 through the UI, games and Xbox hardware have not been validated. The runtime
 DLLs used for the package were copied from the local Shadps4-UWP UWP runtime
 (Release) and are included directly, with their licenses and the App CRT.
+
+## Reusable non-installing diagnostics
+
+Run `scripts/Testar-Rpcs3Xbox.ps1 -PackagePath <signed.msix>` from PowerShell.
+See [the diagnostic instructions](../scripts/diagnostics/README.md) for options,
+prerequisites, isolation and validation boundaries. The script checks the
+package and its signed metadata, compiles component checks, runs them without
+input, and stops an isolated copy of the app at wWinMain. It installs nothing.
+
+## Limbo offscreen diagnostic (2026-12-07)
+
+The supplied PS3UPDAT.PUP validated as firmware 4.93. The supplied Limbo.pkg
+identifies itself as LIMBO Trial, NPUB30373. Both were extracted only inside
+fresh diagnostic user directories. Input file SHA-256 hashes were unchanged
+after testing. No Windows package or certificate was installed.
+
+Game execution exposed integration failures not covered by the standalone
+clear/readback check. The fragment decompiler now declares the current core's
+constant array/fetch macro; the draw clause leaves the cursor reset by next();
+vertex layouts receive their owning context; relational HLSL helpers avoid
+assignment parsing in the shared swizzle parser; shared vector/mix spellings
+are mapped to HLSL. These fixes let the attempted run proceed without those
+fatal errors, but do not establish correct rendering.
+
+On Ryzen 5 5500 / Radeon RX 6600M, a subsequent non-debugger, cache-reused run
+recorded approximately 180 seconds at 1280x720: 283 published frames and 35
+captures. Every captured RGB pixel was black. Menu and gameplay were not
+visually confirmed, so no valid per-phase FPS can be reported. The observed
+publication rate (about 1.58 frames/s) is a black-output diagnostic counter,
+not gameplay performance. Peak working set was 1,775,173,632 bytes.
+
+Evidence: `build-native-d3d12/gameplay-limbo/performance-analysis.json`,
+run `20261207-110929-20039ae3`. A final short check of the reusable script
+returned `FAILED_BLACK_FRAMES` even though its process exited zero (run
+`20261207-111422-aae4c8e2`). See `scripts/diagnostics/README.md` for the
+firmware/game runner and its offscreen/UWP/Xbox validation boundaries.
+
+## Correções de imagem e retenção de superfícies — 2026-12-07
+
+A tabela de constantes do fragment program agora vem de
+`FS.properties.constant_offsets`, conforme o decompilador atual. A antiga
+busca de nomes `fc<offset>` produzia uma tabela vazia e constantes zeradas.
+O remapeamento de texturas A8R8G8B8 vindas da memória considera o formato
+BGRA produzido pelo uploader compartilhado. Superfícies compatíveis mantêm
+seus dados na GPU entre trocas de framebuffer; aliases incompatíveis são
+sincronizados e o conjunto observado tem limite de retenção. Reassociar uma
+superfície não limpa seu estado dirty nem restaura RAM antiga sobre ela.
+Nenhuma dessas decisões depende de título ou identificador de jogo.
+
+O teste PS3 `gs_gcm_basic_triangle.elf` passou pelo backend completo e
+produziu o triângulo colorido. Limbo NPUB30373 passou a mostrar título,
+floresta e personagem na gameplay. Evidência inicial:
+`build-native-d3d12/gameplay-limbo-fix/20261207-114402-cfa08f0e/user/frames/t_000070.png`.
+A classificação visual e os resultados finais ficam no relatório de cada
+execução; contagem de frames isoladamente não confirma gameplay. O teste
+é no PC, fora da tela, sem instalar MSIX e sem validar hardware Xbox.
+
+Validação final com o runtime do MSIX 0.1.35.22:
+`build-native-d3d12/gameplay-limbo-fix/20261207-114746-27623c71/visual-review.json`.
+As capturas `t_000113.png` e `t_000128.png` confirmam caminhada, avanço da
+câmera e mudança do cenário. A janela amostrada de gameplay apresentou
+aproximadamente 13,8 FPS no PC; não representa desempenho no Xbox. Houve
+contenção com um diagnóstico de triângulo durante parte da execução.
+O teste de regressão PS3 do triângulo foi repetido com o binário final:
+`build-native-d3d12/d3d12-triangle-regression/20261207-114842-2e5bee6e/`.
+O pacote assinado e autocontido passou conteúdo, assinatura, imports,
+inicialização até wWinMain, isolamento e testes de componentes:
+`build-native-d3d12/diagnostics/20261207-114758-b4d96dca/summary.json`.
+Nenhum pacote ou certificado foi instalado. Uma tentativa intermediária
+com cache copiado de uma execução concluída terminou em access violation
+na inicialização; o relatório visual preserva essa limitação e identifica
+a execução. Os testes posteriores usaram o cache da instalação inicial.
+
+## Desempenho genérico — 2026-12-07
+
+A invalidação do cache agora atinge todos os aliases das páginas escritas,
+sem descartar texturas em páginas independentes. O árbitro de proteção
+evita operações idênticas e agrupa faixas contíguas de mesma proteção em
+chamadas ao sistema; permissões mistas do guest usam o caminho preciso por
+página. Sobrepor uma textura a uma superfície dirty continua mantendo a
+proteção mais restritiva. O teste `d3d12_guest_pages_test` cobre 1.024
+páginas, idempotência, sobreposição, remoção, mudança de endereço e clear.
+
+A apresentação CPU reutiliza staging, allocator, command list, fence e
+evento por thread/dispositivo/fila. A reutilização acontece somente após
+o fence da leitura anterior; a capacidade cresce quando necessário. Não
+há redução de resolução, descarte de draws ou regra por identificador de
+jogo. O teste de apresentação cobre leitura repetida, BGRA e row padding;
+foi ampliado para mudanças de tamanho e fila.
+
+`D3D12 CPU profile us` separa os custos já medidos por draw, e
+`D3D12 readback CPU us` mede o caminho final até a publicação CPU. O adapter
+é registrado para identificar explicitamente hardware ou software.
+Os relatórios das repetições usam `scripts/diagnostics/summarize_performance.py`
+e ficam em `build-native-d3d12/limbo-performance/`. Os números são de PC
+fora da tela, com firmware 4.93 e Limbo Trial NPUB30373, não de Xbox.
+
+Comparação final, janela de gameplay de 65 a 115 segundos após
+`Emu.IsRunning`, mesma resolução 1280×720, firmware, PKG e cache inicial:
+base sem builds concorrentes: 13,666 FPS; otimizado: 28,136 FPS; repetição
+do mesmo binário otimizado: 44,973 FPS, com trechos perto de 60 FPS. As
+cenas alcançadas variam com o progresso e os tempos; não foi estabelecido
+um mínimo constante de 30 FPS em toda a gameplay. As três execuções
+terminaram com código zero e sem erros registrados pelo renderizador.
+A revisão visual, hashes e métricas ficam em
+`build-native-d3d12/limbo-performance/reviewed-performance.json`.
+O MSIX assinado 0.1.35.23-Performance passou conteúdo, assinatura, imports,
+inicialização e testes isolados; não foi instalado.

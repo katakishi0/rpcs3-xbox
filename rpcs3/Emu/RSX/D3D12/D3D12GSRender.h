@@ -85,7 +85,7 @@ private:
 	std::unordered_map<u64, watched_surface> m_watched_surfaces;
 	d3d12::cpu_access_queue m_cpu_access_queue;
 	void watch_bound_surfaces(bool dirty = true);
-	void restore_bound_surfaces();
+	void restore_bound_surfaces(std::span<const u64> preserved);
 	void process_surface_requests();
 	void synchronize_surface_memory(u32 address, u32 length, bool write);
 	bool request_surface_memory(u32 address, u32 length, bool write, bool lease = false);

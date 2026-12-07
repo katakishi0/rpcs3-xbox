@@ -130,3 +130,21 @@ else()
     target_link_options(rpcs3_uwp_importcheck PRIVATE -municode -Wl,--subsystem,windows)
 endif()
 set_target_properties(rpcs3_uwp_importcheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/uwp)
+
+# Explicit standalone PC diagnostic. Never packaged or installed. Only this
+# executable bypasses XAML, redirects LocalState and disables physical input.
+if(MSVC AND RPCS3_UWP_D3D12)
+    set_property(SOURCE uwp_main.cpp APPEND PROPERTY OBJECT_DEPENDS
+        ${CMAKE_CURRENT_SOURCE_DIR}/uwp_gameplay_session.inc)
+    get_target_property(UWP_GAMEPLAY_SOURCES rpcs3_uwp SOURCES)
+    add_executable(rpcs3_uwp_gameplay WIN32 EXCLUDE_FROM_ALL ${UWP_GAMEPLAY_SOURCES})
+    foreach(prop INCLUDE_DIRECTORIES COMPILE_DEFINITIONS LINK_LIBRARIES LINK_DIRECTORIES)
+        get_target_property(value rpcs3_uwp ${prop})
+        if(value)
+            set_property(TARGET rpcs3_uwp_gameplay PROPERTY ${prop} "${value}")
+        endif()
+    endforeach()
+    target_compile_definitions(rpcs3_uwp_gameplay PRIVATE RPCS3_UWP_GAMEPLAY_TEST)
+    target_link_options(rpcs3_uwp_gameplay PRIVATE "/MAP:${CMAKE_BINARY_DIR}/bin/rpcs3_uwp_gameplay.map")
+    set_property(TARGET rpcs3_uwp_gameplay PROPERTY C_STANDARD 17)
+endif()

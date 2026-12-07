@@ -12,7 +12,7 @@ int main()
     {
         auto [device, queue] = d3d12::create_uwp_device();
         unsigned frames = 0;
-        for (const auto dimensions : {std::pair{1u, 1u}, std::pair{17u, 3u}, std::pair{257u, 5u}})
+        for (const auto dimensions : {std::pair{1u, 1u}, std::pair{17u, 3u}, std::pair{257u, 5u}, std::pair{17u, 3u}, std::pair{1u, 1u}})
         {
             const auto width = dimensions.first;
             const auto height = dimensions.second;
@@ -42,9 +42,12 @@ int main()
             queue->ExecuteCommandLists(1, lists);
             // The production presentation function must wait for earlier work on
             // this queue, strip the SDK row padding and restore the resource state.
-            for (unsigned repeat = 0; repeat < 2; ++repeat)
+            ComPtr<ID3D12CommandQueue> other_queue;
+            const D3D12_COMMAND_QUEUE_DESC queue_desc{D3D12_COMMAND_LIST_TYPE_DIRECT};
+            winrt::check_hresult(device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(other_queue.GetAddressOf())));
+            for (unsigned repeat = 0; repeat < 4; ++repeat)
             {
-                auto frame = d3d12::readback_uwp_frame(device.Get(), queue.Get(), image.Get());
+                auto frame = d3d12::readback_uwp_frame(device.Get(), repeat < 2 ? queue.Get() : other_queue.Get(), image.Get());
                 if (frame.width != width || frame.height != height || frame.pixels.size() != std::size_t(width) * height * 4)
                     throw std::runtime_error("Invalid frame dimensions/pitch");
                 for (std::size_t i = 0; i < frame.pixels.size(); i += 4)
@@ -53,8 +56,8 @@ int main()
                 ++frames;
             }
         }
-        if (frames != 6) throw std::runtime_error("Unexpected frame callback count");
-        std::puts("D3D12_PRESENTATION_PASS: 6 frames, 3 sizes, BGRA conversion, padded rows, queue synchronization, repeat readback");
+        if (frames != 20) throw std::runtime_error("Unexpected frame callback count");
+        std::puts("D3D12_PRESENTATION_PASS: 20 frames, grow/shrink sizes, queue changes, BGRA conversion, padded rows, queue synchronization, repeat readback");
         return 0;
     }
     catch (const winrt::hresult_error& e)

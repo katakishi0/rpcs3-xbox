@@ -2,10 +2,12 @@
 #include "stdafx.h"
 #include "stdafx_d3d12.h"
 #include "D3D12PipelineState.h"
+// Fragment literal uploads follow the current decompiler's offset table.
 #include "D3D12GSRender.h"
 #include "D3D12Formats.h"
 #include "D3D12ShaderCache.h"
 #include "D3D12MRT.h"
+#include "Utilities/File.h"
 #include "../rsx_methods.h"
 #include "../Utils/rsx_utils.h"
 #include "../Common/TextureUtils.h"
@@ -18,6 +20,11 @@ extern pD3DCompile wrapD3DCompile;
 void Shader::Compile(const std::string &code, SHADER_TYPE st)
 {
 	content = code;
+	if (g_cfg.video.debug_output)
+	{
+		static u32 serial = 0;
+		if (serial < 64) fs::write_file(fs::get_cache_dir() + fmt::format("d3d12-shader-%u.hlsl", serial++), fs::rewrite, code);
+	}
 	shader_type = st;
 	bytecode.Reset();
 	pending_compile.reset();

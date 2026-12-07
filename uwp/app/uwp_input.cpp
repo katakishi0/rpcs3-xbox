@@ -152,6 +152,9 @@ namespace
 		// Matches the controller list to the slots, at most every 250 ms. Caller holds the mutex.
 		void refresh()
 		{
+#ifdef RPCS3_UWP_GAMEPLAY_TEST
+			return; // Diagnostic build never enumerates or polls physical controllers.
+#endif
 			if (!init_done)
 			{
 				init_done = true;
@@ -341,8 +344,16 @@ namespace
 	// Buttons the script holds right now; 0 when none. Caller holds the gamepads mutex.
 	WORD scripted_buttons()
 	{
+		WORD live = 0;
+#ifdef RPCS3_UWP_GAMEPLAY_TEST
+		if (const char* root = std::getenv("RPCS3_XBOX_TEST_ROOT"))
+		{
+			if (fs::file input{std::string(root) + "/controller.buttons"})
+				live = static_cast<WORD>(std::strtoul(input.to_string().c_str(), nullptr, 0));
+		}
+#endif
 		if (s_script.presses.empty())
-			return 0;
+			return live;
 		const u64 now = GetTickCount64();
 		if (!s_script.base_ms)
 		{
@@ -369,7 +380,7 @@ namespace
 			s_script.last = held;
 			s_script.packet++;
 		}
-		return held;
+		return held | live;
 	}
 }
 
@@ -426,6 +437,17 @@ void uwp_input_load_script(const std::string& path)
 
 DWORD WINAPI uwp_xinput_get_state(DWORD user_index, XINPUT_STATE* state)
 {
+#ifdef RPCS3_UWP_GAMEPLAY_TEST
+	if (user_index != 0 || !state) return ERROR_DEVICE_NOT_CONNECTED;
+	*state = {};
+	state->Gamepad.wButtons = scripted_buttons();
+	// Isolated test directions also drive games requiring the left stick.
+	const WORD directions = state->Gamepad.wButtons;
+	state->Gamepad.sThumbLX = (directions & XINPUT_GAMEPAD_DPAD_RIGHT) ? 32767 : (directions & XINPUT_GAMEPAD_DPAD_LEFT) ? -32767 : 0;
+	state->Gamepad.sThumbLY = (directions & XINPUT_GAMEPAD_DPAD_UP) ? 32767 : (directions & XINPUT_GAMEPAD_DPAD_DOWN) ? -32767 : 0;
+	state->dwPacketNumber = ++s_script.packet;
+	return ERROR_SUCCESS;
+#endif
 	gamepads& pads = get_gamepads();
 	std::lock_guard lock(pads.mutex);
 

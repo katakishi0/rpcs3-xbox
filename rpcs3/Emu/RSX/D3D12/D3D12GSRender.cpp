@@ -11,6 +11,7 @@
 #include "Emu/System.h"
 #include <wrl/client.h>
 #include <dxgi1_4.h>
+#include <d3d12sdklayers.h>
 #include <thread>
 #include <chrono>
 #include <locale>
@@ -30,6 +31,7 @@
 #include "D3D12MotionPipeline.h"
 #include "D3D12TemporalAA.h"
 #include "D3D12TemporalJitter.h"
+
 #include "../rsx_methods.h"
 
 PFN_D3D12_CREATE_DEVICE wrapD3D12CreateDevice;
@@ -182,18 +184,47 @@ namespace
 D3D12GSRender::D3D12GSRender(rsx::context* ctx, rsx::display_output* display)
 	: render_backend(ctx, display)
 	, m_d3d12_lib()
-	, m_guest_pages([](u32 page, d3d12::guest_protection protection)
+	, m_guest_pages([](u32 page, u64 bytes, d3d12::guest_protection protection)
 	{
-		if (!vm::check_addr(page, vm::page_allocated)) return;
-		const auto mode = protection == d3d12::guest_protection::inaccessible || !vm::check_addr(page, vm::page_readable) ? utils::protection::no
-			: protection == d3d12::guest_protection::readonly ? utils::protection::ro : utils::protection::rw;
-		utils::memory_protect(vm::base(page), 4096, mode == utils::protection::rw && !vm::check_addr(page, vm::page_writable) ? utils::protection::ro : mode);
+        // Batch homogeneous committed guest ranges into a single OS protection
+        // change. Mixed guest permissions retain the precise per-page fallback.
+        const u8 required = protection == d3d12::guest_protection::writable ? vm::page_writable : vm::page_readable;
+        if (bytes <= UINT32_MAX && vm::check_addr(page, required, static_cast<u32>(bytes)))
+        {
+            const auto mode = protection == d3d12::guest_protection::inaccessible ? utils::protection::no :
+                protection == d3d12::guest_protection::readonly ? utils::protection::ro : utils::protection::rw;
+            utils::memory_protect(vm::base(page), bytes, mode);
+            return;
+        }
+        for (u64 offset = 0; offset < bytes; offset += 4096)
+        {
+            const u32 address = page + static_cast<u32>(offset);
+            if (!vm::check_addr(address, vm::page_allocated)) continue;
+            const auto mode = protection == d3d12::guest_protection::inaccessible || !vm::check_addr(address, vm::page_readable) ? utils::protection::no :
+                protection == d3d12::guest_protection::readonly || !vm::check_addr(address, vm::page_writable) ? utils::protection::ro : utils::protection::rw;
+            utils::memory_protect(vm::base(address), 4096, mode);
+        }
 	})
 	, m_current_pso({})
 {
 	m_texture_cache.pages = &m_guest_pages;
+	if (g_cfg.video.debug_output)
+	{
+		ComPtr<ID3D12Debug> debug;
+		if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(debug.GetAddressOf())))) debug->EnableDebugLayer();
+		else rsx_log.warning("D3D12 debug layer is unavailable");
+	}
 	std::tie(m_device, m_command_queue) = d3d12::create_uwp_device();
 	g_d3d12_device = m_device.Get();
+    ComPtr<IDXGIFactory4> profile_factory;
+    ComPtr<IDXGIAdapter1> profile_adapter;
+    if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(profile_factory.GetAddressOf()))) &&
+        SUCCEEDED(profile_factory->EnumAdapterByLuid(m_device->GetAdapterLuid(), IID_PPV_ARGS(profile_adapter.GetAddressOf()))))
+    {
+        DXGI_ADAPTER_DESC1 desc{};
+        if (SUCCEEDED(profile_adapter->GetDesc1(&desc))) rsx_log.notice("D3D12 adapter: %s vendor=%x device=%x software=%u", std::wstring_convert<std::codecvt_utf8<wchar_t>>{}.to_bytes(desc.Description), desc.VendorId, desc.DeviceId, !!(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE));
+    }
+
 
 	m_descriptor_stride_srv_cbv_uav = m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 	m_descriptor_stride_dsv = m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
@@ -379,7 +410,9 @@ bool D3D12GSRender::end_draw()
 			first = false;
 			emit_draw();
 		} while (clause.next());
-        clause.end();
+		// next() restores the range cursor to zero after the final subdraw.
+		// end() selects the last range instead and breaks RSX's cleanup contract
+		// (including an underflow for inline draws with no range entries).
 	}
 	return true;
 }
@@ -607,6 +640,13 @@ void D3D12GSRender::emit_draw()
 	const auto& clip = m_ctx->draw_state.scissor;
 	const D3D12_RECT scissor{clip.x1, clip.y1, clip.x2, clip.y2};
 	get_current_resource_storage().command_list->RSSetScissorRects(1, &scissor);
+	if (g_cfg.video.debug_output)
+	{
+		static u32 traced = 0;
+		if (traced++ < 64) rsx_log.warning("D3D12 draw trace: vertices=%u indexed=%u clip=%ux%u scissor=%d,%d,%d,%d target=%x stride0=%x offset0=%x",
+			static_cast<u32>(vertex_count), indexed_draw, clip_w, clip_h, scissor.left, scissor.top, scissor.right, scissor.bottom,
+			m_rtts.m_bound_render_targets[0].first, m_vertex_layout_state[0], m_vertex_layout_state[1]);
+	}
 
 	get_current_resource_storage().command_list->IASetPrimitiveTopology(m_draw_topology);
 
@@ -1170,6 +1210,23 @@ bool D3D12GSRender::present_frame(const rsx::display_flip_info_t& info)
     }
 
     ID3D12Resource* source = m_rtts.get_texture_from_render_target_if_applicable(address);
+	if (g_cfg.video.debug_output)
+	{
+		static u32 traced = 0;
+		if (traced++ < 8) rsx_log.warning("D3D12 flip trace: address=%x resource=%p size=%ux%u", address, source, u32(display.width), u32(display.height));
+		ComPtr<ID3D12InfoQueue> messages;
+		if (SUCCEEDED(m_device.As(&messages)))
+		{
+			for (UINT64 i = 0, count = std::min<UINT64>(messages->GetNumStoredMessages(), 64); i < count; ++i)
+			{
+				SIZE_T size = 0; messages->GetMessage(i, nullptr, &size);
+				std::vector<std::byte> bytes(size);
+				auto* message = reinterpret_cast<D3D12_MESSAGE*>(bytes.data());
+				if (SUCCEEDED(messages->GetMessage(i, message, &size))) rsx_log.warning("D3D12 validation [%u]: %s", u32(message->ID), message->pDescription);
+			}
+			messages->ClearStoredMessages();
+		}
+	}
     finish_scene_capture(source,static_cast<u32>(display.width),static_cast<u32>(display.height));
     auto& storage = get_current_resource_storage();
     auto* commands = storage.command_list.Get();
@@ -1361,12 +1418,19 @@ bool D3D12GSRender::present_frame(const rsx::display_flip_info_t& info)
         m_readback_resources.set_get_pos(next.readback_heap_get_pos);
     }
     m_buffer_data.begin_batch();
+    static u32 profile_frames = 0;
+    if (++profile_frames % 120 == 0)
+        rsx_log.notice("D3D12 CPU profile us: draws=%llu count=%llu program=%llu vertex_texture=%llu constants=%llu descriptors=%llu targets=%llu",
+            m_timers.draw_calls_duration, m_timers.draw_calls_count, m_timers.program_load_duration,
+            m_timers.vertex_index_duration, m_timers.constants_duration, m_timers.texture_duration, m_timers.prepare_rtt_duration);
     reset_timer();
+    const auto profile_readback_start = steady_clock::now();
     if (m_frame && m_frame->can_consume_frame())
     {
         auto frame = d3d12::readback_uwp_frame(m_device.Get(), m_command_queue.Get(), output.Get());
         m_frame->present_frame(std::move(frame.pixels), frame.width * 4, frame.width, frame.height, true);
     }
+    if (profile_frames % 120 == 0) rsx_log.notice("D3D12 readback CPU us: %lld", std::chrono::duration_cast<std::chrono::microseconds>(steady_clock::now()-profile_readback_start).count());
     return true;
 }
 
@@ -1524,6 +1588,16 @@ void D3D12GSRender::watch_bound_surfaces(bool dirty)
 		const bool writable = valid_size && vm::check_addr(address, vm::page_writable, static_cast<u32>(size));
 		ensure(writable);
 		const u64 key = (1ull << 63) | reinterpret_cast<u64>(image);
+		if (auto found = m_watched_surfaces.find(key); found != m_watched_surfaces.end())
+		{
+			// Rebinding must not discard GPU contents or downgrade dirty state.
+			if (dirty && !found->second.dirty)
+			{
+				found->second.dirty = true;
+				m_guest_pages.set(key, address, size, d3d12::guest_protection::inaccessible, true);
+			}
+			return;
+		}
 		if (m_ctx->rsxthr->get_tiled_memory_region(utils::address_range32::start_length(address, static_cast<u32>(size))))
 			fmt::throw_exception("D3D12 guest surface tiling/coherence is not implemented");
 		for (const auto& [other_key, other] : m_watched_surfaces)
@@ -1620,3 +1694,4 @@ resource_storage& D3D12GSRender::get_non_current_resource_storage()
 return m_per_frame_storage[1 - m_frame_index];
 }
 #endif
+

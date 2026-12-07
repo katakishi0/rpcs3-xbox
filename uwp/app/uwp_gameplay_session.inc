@@ -1,0 +1,119 @@
+// Included only in the standalone diagnostic build, inside the shell namespace.
+DWORD diagnostic_gameplay_session()
+{
+    const auto spec = [](const char* name) { return fmt::trim(fs::file(g_local_dir + name).to_string(), " \t\r\n"); };
+    const std::string firmware = spec("firmware.path");
+    const std::string package = spec("game.path");
+    sys_log.always()("DIAGNOSTIC: isolated D3D12 session, no XAML, physical input or telemetry");
+    if (!fs::is_file(g_local_dir + "firmware.ready"))
+    {
+        uwp_firmware::progress progress;
+        const std::string error = uwp_firmware::install(firmware, progress);
+        if (!error.empty())
+        {
+            fs::write_file(g_local_dir + "failure.txt", fs::rewrite, error);
+            return 20;
+        }
+        fs::write_file(g_local_dir + "firmware.ready", fs::rewrite, progress.version);
+        Emu.Init();
+    }
+    std::deque<package_reader> readers;
+    readers.emplace_back(package);
+    if (!readers.front().is_valid()) return 21;
+    const std::string title_id(psf::get_string(readers.front().get_psf(), "TITLE_ID"));
+    const std::string title(psf::get_string(readers.front().get_psf(), "TITLE"));
+    if (title_id.size() != 9) return 22;
+    std::string target = rpcs3::utils::get_hdd0_dir() + "game/" + title_id + "/";
+    if (!fs::is_file(target + "USRDIR/EBOOT.BIN"))
+    {
+        std::deque<std::string> bootables;
+        package_install_result result{};
+        named_thread worker("Diagnostic PKG", [&]() { result = package_reader::extract_data(readers, bootables, false); });
+        worker();
+        if (result.error != package_install_result::error_type::no_error) return 23;
+    }
+    fs::write_file(g_local_dir + "title.txt", fs::rewrite, title_id + "\n" + title);
+    if (fs::is_file(g_local_dir + "boot.path")) target = spec("boot.path");
+    g_cfg.video.renderer.set(video_renderer::d3d12);
+    g_cfg.video.debug_output.set(fs::is_file(g_local_dir + "gpu_debug"));
+    g_cfg.audio.renderer.set(audio_renderer::null);
+    g_cfg.net.net_active.set(np_internet_status::disabled);
+    g_cfg.video.perf_overlay.enabled.set(false);
+    g_cfg.core.llvm_threads.set(4);
+    g_cfg.core.libraries_control.set_set({});
+    Emulator::SaveSettings(g_cfg.to_string(), {});
+    const u64 boot_start = GetTickCount64();
+    std::atomic<bool> sampling{true};
+    std::atomic<u64> run_start{0};
+    std::thread sampler([&]()
+    {
+        FILE* csv = std::fopen((g_local_dir + "samples.csv").c_str(), "w");
+        if (!csv) return;
+        std::fputs("boot_seconds,running_seconds,frames,delta_frames,interval_seconds,fps,width,height,cpu_seconds,working_set_bytes,private_bytes,state\n", csv);
+        fs::create_path(g_local_dir + "frames/");
+        u64 previous_time = boot_start, previous_frames = 0, next_capture = boot_start;
+        while (sampling)
+        {
+            const u64 now = GetTickCount64();
+            if (Emu.IsRunning() && !run_start) run_start = now;
+            u64 frames;
+            u32 width, height;
+            std::vector<u8> pixels;
+            {
+                std::lock_guard lock(g_frame_mutex);
+                frames = g_frame_serial;
+                width = g_frame_width;
+                height = g_frame_height;
+                if (now >= next_capture && frames && g_frame_pixels.size() == usz{width} * height * 4)
+                    pixels = g_frame_pixels;
+            }
+            FILETIME created{}, exited{}, kernel{}, user{};
+            GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user);
+            const auto ticks = [](FILETIME f) { return (u64{f.dwHighDateTime} << 32) | f.dwLowDateTime; };
+            PROCESS_MEMORY_COUNTERS_EX memory{};
+            memory.cb = sizeof(memory);
+            K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory));
+            const double interval = std::max<u64>(now - previous_time, 1) / 1000.;
+            std::fprintf(csv, "%.3f,%.3f,%llu,%llu,%.3f,%.3f,%u,%u,%.6f,%llu,%llu,%u\n",
+                (now - boot_start) / 1000., run_start ? (now - run_start.load()) / 1000. : -1.,
+                frames, frames - previous_frames, interval, (frames - previous_frames) / interval,
+                width, height, (ticks(kernel) + ticks(user)) / 1.e7,
+                static_cast<u64>(memory.WorkingSetSize), static_cast<u64>(memory.PrivateUsage), static_cast<u32>(Emu.GetStatus()));
+            std::fflush(csv);
+            if (!pixels.empty())
+            {
+                for (usz i = 0; i < pixels.size(); i += 4) std::swap(pixels[i], pixels[i+2]);
+                const std::string path = fmt::format("%sframes/t_%06u.png", g_local_dir, static_cast<u32>((now - boot_start) / 1000));
+                stbi_write_png(path.c_str(), width, height, 4, pixels.data(), width * 4);
+                next_capture = now + 5000;
+            }
+            previous_time = now;
+            previous_frames = frames;
+            Sleep(1000);
+        }
+        std::fclose(csv);
+    });
+    const auto result = Emu.BootGame(target, "", false);
+    if (result != game_boot_result::no_errors)
+    {
+        sampling = false;
+        sampler.join();
+        fs::write_file(g_local_dir + "failure.txt", fs::rewrite, fmt::format("BootGame: %s", result));
+        logs::listener::sync_all();
+        return 24;
+    }
+    const u64 duration = std::strtoull(spec("duration").c_str(), nullptr, 10) * 1000;
+    while ((run_start ? GetTickCount64() - run_start.load() < duration
+                      : GetTickCount64() - boot_start < 600000) && g_state != shell_state::failed)
+    {
+        run_main_thread_queue();
+        Sleep(10);
+    }
+    sampling = false;
+    sampler.join();
+    logs::listener::sync_all();
+    const bool failed = g_state == shell_state::failed;
+    fs::write_file(g_local_dir + "session.done", fs::rewrite, std::string_view(failed ? "FAILED" : "COMPLETED"));
+    // The harness owns this process tree. Avoid unrelated application exit/UI paths.
+    ExitProcess(failed ? 25 : 0);
+}

@@ -4,6 +4,7 @@ if(NOT MSVC)
     message(FATAL_ERROR "This check requires MSVC or clang-cl and the Windows SDK")
 endif()
 get_filename_component(RPCS3_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+include(${RPCS3_ROOT}/buildfiles/cmake/MsvcUtf8Includes.cmake)
 include(${RPCS3_ROOT}/rpcs3/Emu/RSX/D3D12/Sources.cmake)
 add_library(rpcs3_d3d12_check STATIC ${RPCS3_D3D12_SOURCES}
     ${RPCS3_ROOT}/rpcs3/Emu/RSX/Core/RSXRendererFactory.cpp)
@@ -48,3 +49,8 @@ add_custom_command(OUTPUT ${THUNK_OBJ}
 set_source_files_properties(${THUNK_OBJ} PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
 add_executable(uwp_lazy_thunk_test lazy_thunk_test.cpp ${THUNK_OBJ})
 add_test(NAME uwp_lazy_thunk COMMAND uwp_lazy_thunk_test)
+
+add_executable(d3d12_guest_pages_test guest_pages_test.cpp)
+target_compile_features(d3d12_guest_pages_test PRIVATE cxx_std_20)
+target_include_directories(d3d12_guest_pages_test PRIVATE ${RPCS3_ROOT}/rpcs3)
+add_test(NAME d3d12_guest_pages COMMAND d3d12_guest_pages_test)

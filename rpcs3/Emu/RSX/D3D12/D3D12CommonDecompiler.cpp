@@ -91,22 +91,37 @@ std::string compareFunctionImp(COMPARE f, const std::string &Op0, const std::str
 	default:
 		fmt::throw_exception("Unsupported HLSL comparison %u", static_cast<u32>(f));
 	case COMPARE::SEQ:
-		return "(" + Op0 + " == " + Op1 + ")";
+		return "_hlsl_seq(" + Op0 + ", " + Op1 + ")";
 	case COMPARE::SGE:
-		return "(" + Op0 + " >= " + Op1 + ")";
+		return "_hlsl_sge(" + Op0 + ", " + Op1 + ")";
 	case COMPARE::SGT:
-		return "(" + Op0 + " > " + Op1 + ")";
+		return "_hlsl_sgt(" + Op0 + ", " + Op1 + ")";
 	case COMPARE::SLE:
-		return "(" + Op0 + " <= " + Op1 + ")";
+		return "_hlsl_sle(" + Op0 + ", " + Op1 + ")";
 	case COMPARE::SLT:
-		return "(" + Op0 + " < " + Op1 + ")";
+		return "_hlsl_slt(" + Op0 + ", " + Op1 + ")";
 	case COMPARE::SNE:
-		return "(" + Op0 + " != " + Op1 + ")";
+		return "_hlsl_sne(" + Op0 + ", " + Op1 + ")";
 	}
 }
 
 void insert_d3d12_legacy_function(std::ostream& OS, bool is_fragment_program)
 {
+	OS << "#define bvec2 bool2\n#define bvec3 bool3\n#define bvec4 bool4\n";
+	OS << "#define vec2 float2\n#define vec3 float3\n#define vec4 float4\n"
+		"#define mix lerp\n#define floatBitsToUint asuint\n#define uintBitsToFloat asfloat\n";
+	// The shared condition/swizzle parser treats '=' as a chained assignment.
+	// Keep relational operators inside HLSL helpers rather than parsed operands.
+	for (const auto& [name, op] : {std::pair{"seq", "=="}, {"sge", ">="}, {"sgt", ">"},
+		{"sle", "<="}, {"slt", "<"}, {"sne", "!="}})
+	{
+		for (u32 width = 1; width <= 4; ++width)
+		{
+			const std::string suffix = width == 1 ? "" : std::to_string(width);
+			OS << "bool" << suffix << " _hlsl_" << name << "(float" << suffix << " a, float" << suffix
+				<< " b) { return a " << op << " b; }\n";
+		}
+	}
 	OS << "#define _select lerp\n\n";
 
 	OS << "float4 lit_legacy(float4 val)";

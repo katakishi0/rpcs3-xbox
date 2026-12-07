@@ -26,6 +26,13 @@ void D3D12GSRender::upload_and_bind_scale_offset_matrix(size_t descriptorIndex)
 	std::memset(mapped_buffer, 0, allocation_size);
 	d3d12::shader_constants constants{};
 	m_ctx->draw_processor.fill_scale_offset_data(constants.scale_offset, true);
+	if (g_cfg.video.debug_output)
+	{
+		static u32 trace = 0;
+		if (trace++ < 8) rsx_log.warning("D3D12 scale trace: %f,%f,%f,%f translation=%f,%f,%f",
+			constants.scale_offset[0], constants.scale_offset[5], constants.scale_offset[10], constants.scale_offset[15],
+			constants.scale_offset[3], constants.scale_offset[7], constants.scale_offset[11]);
+	}
 	u32 clip_configuration = 0;
 	m_ctx->draw_processor.fill_user_clip_data(&clip_configuration);
 	d3d12::expand_clip_configuration(constants, clip_configuration);
@@ -93,6 +100,16 @@ void D3D12GSRender::upload_and_bind_vertex_shader_constants(size_t descriptor_in
 	const auto constant_ids = d3d12::vertex_constant_upload_ids(
 		m_current_vertex_shader->vertex_constants_indexed, m_current_vertex_shader->vertex_constant_ids);
 	m_ctx->draw_processor.fill_vertex_program_constants_data(mapped_buffer, constant_ids);
+	if (g_cfg.video.debug_output)
+	{
+		static u32 trace = 0;
+		if (trace++ < 8)
+		{
+			const auto* v = static_cast<const float*>(mapped_buffer);
+			rsx_log.warning("D3D12 vertex constants: id=%u ids=%u c0=%f,%f,%f,%f c1=%f,%f,%f,%f c2=%f,%f,%f,%f",
+				m_current_vertex_shader->id, u32(constant_ids.size()), v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10],v[11]);
+		}
+	}
     if (m_scene_capture.active())
     {
         // Capture the full unrelocated CPU bank for a previous-object twin.
@@ -149,6 +166,7 @@ D3D12GSRender::upload_and_set_vertex_index_data(ID3D12GraphicsCommandList* comma
 {
     auto& clause = m_ctx->register_state->current_draw_clause;
     rsx::vertex_input_layout layout;
+    layout.set_context(m_ctx);
     m_ctx->draw_processor.analyse_inputs_interleaved(layout, m_ctx->program.vp_metadata);
     u32 count = clause.command == rsx::draw_command::inlined_array
         ? 0 : clause.get_elements_count();
@@ -225,6 +243,15 @@ D3D12GSRender::upload_and_set_vertex_index_data(ID3D12GraphicsCommandList* comma
     std::memset(data, 0, total);
     m_ctx->draw_processor.write_vertex_data_to_memory(layout, 0, vertex_count,
         persistent_bytes ? data : nullptr, volatile_bytes ? data + volatile_base : nullptr);
+	if (g_cfg.video.debug_output && total >= 32)
+	{
+		static u32 trace = 0;
+		if (trace++ < 8)
+		{
+			const auto* v = reinterpret_cast<const u32*>(data);
+			rsx_log.warning("D3D12 vertex bytes: %08x %08x %08x %08x %08x %08x %08x %08x",v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7]);
+		}
+	}
     m_vertex_layout_state.fill(0);
     m_ctx->draw_processor.fill_vertex_layout_state(layout, m_ctx->program.vp_metadata, 0, vertex_count,
         m_vertex_layout_state.data(), 0, ::narrow<u32>(volatile_base));

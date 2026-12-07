@@ -16,6 +16,14 @@
 #include "uwp_localized.h"
 #include "uwp_telemetry.h"
 #include "uwp_xaml.h"
+#ifdef RPCS3_UWP_GAMEPLAY_TEST
+// Compile the offscreen session in this translation unit to reuse the UWP host callbacks.
+#include "uwp_firmware.h"
+#include "Crypto/unpkg.h"
+#include "Loader/PSF.h"
+#include <cstdlib>
+#include <psapi.h>
+#endif
 
 #include "Emu/System.h"
 #include "Emu/system_config.h"
@@ -457,6 +465,14 @@ namespace
 
 	std::string get_local_state_dir()
 	{
+#ifdef RPCS3_UWP_GAMEPLAY_TEST
+		const char* root = std::getenv("RPCS3_XBOX_TEST_ROOT");
+		if (!root || !*root) ExitProcess(10);
+		std::string isolated(root);
+		std::replace(isolated.begin(), isolated.end(), '\\', '/');
+		if (isolated.back() != '/') isolated += '/';
+		return isolated;
+#endif
 		using namespace winrt_min;
 		IApplicationDataStatics* statics = nullptr;
 		IApplicationData* data = nullptr;
@@ -738,8 +754,10 @@ namespace
 				g_fatal_text.clear();
 			}
 			g_state = shell_state::running;
+#ifndef RPCS3_UWP_GAMEPLAY_TEST
 			uwp_telemetry::on_game_started();
 			uwp_frontend::on_emulation_started();
+#endif
 		};
 		g_emu_callbacks.on_pause = []() {};
 		g_emu_callbacks.on_resume = []() {};
@@ -754,8 +772,10 @@ namespace
 				logs::listener::sync_all();
 				fs::copy_file(g_android_config_dir + "RPCS3.log", g_android_config_dir + "RPCS3.game.log", true);
 			}
+#ifndef RPCS3_UWP_GAMEPLAY_TEST
 			uwp_telemetry::on_game_stopped();
 			uwp_frontend::on_emulation_stopped();
+#endif
 		};
 		g_emu_callbacks.on_ready = []() {};
 		// Called on the Stop Watchdog thread after 10 s (25 s while held). Desktop RPCS3 asks whether to keep
@@ -823,6 +843,9 @@ namespace
 		};
 	}
 
+#ifdef RPCS3_UWP_GAMEPLAY_TEST
+#include "uwp_gameplay_session.inc"
+#endif
 	DWORD WINAPI emulator_thread(void*)
 	{
 		{
@@ -1197,6 +1220,9 @@ namespace
 
 			Emulator::SaveSettings(g_cfg.to_string(), {});
 
+#ifdef RPCS3_UWP_GAMEPLAY_TEST
+			return diagnostic_gameplay_session();
+#endif
 			// Opt-in log uploads (asked on the first start); reports a previous run that ended during a game.
 			uwp_telemetry::init(g_local_dir);
 
@@ -2246,6 +2272,15 @@ void uwp_present_frame(const void* bgra_pixels, u32 width, u32 height)
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 {
 	RoInitialize(RO_INIT_MULTITHREADED);
+#ifdef RPCS3_UWP_GAMEPLAY_TEST
+	HANDLE worker = CreateThread(nullptr, 16 * 1024 * 1024, emulator_thread, nullptr, 0, nullptr);
+	if (!worker) return 11;
+	WaitForSingleObject(worker, INFINITE);
+	DWORD code = 12;
+	GetExitCodeThread(worker, &code);
+	CloseHandle(worker);
+	return static_cast<int>(code);
+#endif
 
 	// The menu is XAML. An empty LocalState/legacy_ui file selects the software-drawn menu of the
 	// earlier builds instead (a way back while the XAML shell is new on the console).

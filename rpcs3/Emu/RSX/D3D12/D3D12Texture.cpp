@@ -548,13 +548,14 @@ void D3D12GSRender::upload_texture_bank(ID3D12GraphicsCommandList *command_list,
 			else
 			{
 				// ARGB format
-				// Data comes from RSX mem, stored as ARGB already
+				// The shared uploader swaps each 32-bit ARGB guest word to host
+				// byte order. An RGBA8 view therefore sees B,G,R,A, not A,R,G,B.
 				const int RemapValue[4] =
 				{
-					D3D12_SHADER_COMPONENT_MAPPING_FROM_MEMORY_COMPONENT_0,
-					D3D12_SHADER_COMPONENT_MAPPING_FROM_MEMORY_COMPONENT_1,
+					D3D12_SHADER_COMPONENT_MAPPING_FROM_MEMORY_COMPONENT_3,
 					D3D12_SHADER_COMPONENT_MAPPING_FROM_MEMORY_COMPONENT_2,
-					D3D12_SHADER_COMPONENT_MAPPING_FROM_MEMORY_COMPONENT_3
+					D3D12_SHADER_COMPONENT_MAPPING_FROM_MEMORY_COMPONENT_1,
+					D3D12_SHADER_COMPONENT_MAPPING_FROM_MEMORY_COMPONENT_0
 				};
 
 				channel_mapping = { RemapValue[remap_r], RemapValue[remap_g], RemapValue[remap_b], RemapValue[remap_a] };
