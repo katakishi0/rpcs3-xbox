@@ -31,7 +31,11 @@
 #include "Emu/IdManager.h"
 #include "Emu/RSX/Core/RSXRendererFactory.h"
 #include "Emu/RSX/GSFrameBase.h"
+#include "Emu/RSX/RSXThread.h"
+#include "Emu/Cell/timers.hpp"
+#ifdef HAVE_VULKAN
 #include "Emu/RSX/VK/VKGSRender.h"
+#endif
 #include "Emu/Cell/Modules/cellMsgDialog.h"
 #include "Emu/Cell/Modules/cellOskDialog.h"
 #include "Emu/Cell/Modules/cellSaveData.h"
@@ -75,7 +79,9 @@
 LOG_CHANNEL(vk_drv_log, "DZN");
 extern "C" void uwp_heap_guard_open_log(const wchar_t* path);
 extern "C" void uwp_lazy_report(char* out, size_t size);
+#ifdef HAVE_VULKAN
 extern "C" void (*uwp_vkshim_log)(const char* where, const char* text);
+#endif
 LOG_CHANNEL(sys_log, "SYS");
 
 extern std::string g_android_executable_dir;
@@ -84,11 +90,13 @@ extern std::string g_android_cache_dir;
 extern void ppu_precompile(std::vector<std::string>& dir_queue, std::vector<ppu_module<lv2_obj>*>* loaded_modules, bool is_fast_compilation);
 extern thread_local bool g_ppu_precompile_prx_only;
 
+#ifdef HAVE_VULKAN
 extern u32 g_uwp_desc_pool_max; // VKProgramPipeline.cpp
 extern bool g_uwp_deferred_shader_compile; // VKProgramPipeline.cpp
 extern u32 g_uwp_pipeline_limit; // VKPresent.cpp
 extern bool g_uwp_static_pipeline_state; // VKPipelineCompiler.cpp
 extern bool g_uwp_pso_library; // VKPipelineCompiler.cpp
+#endif
 extern "C" void* uwp_lazy_lookup(const wchar_t* dll, const char* name); // uwp_lazyresolve.c
 namespace rsx { extern u32 g_uwp_rsx_idle_sleep_us; extern bool g_uwp_fifo_partial_line, g_uwp_fifo_retry_cap; } // RSXFIFO.cpp
 namespace rsx { extern atomic_t<u64> g_uwp_mem_poll_at_us, g_uwp_mem_poll_max_us; } // RSXThread.cpp
@@ -158,8 +166,16 @@ namespace
 
 		display_handle_t handle() const override { return nullptr; }
 
-		bool can_consume_frame() const override { return false; }
-		void present_frame(std::vector<u8>&&, u32, u32, u32, bool) const override {}
+		bool can_consume_frame() const override { return renderer() == video_renderer::d3d12; }
+		void present_frame(std::vector<u8>&& data, u32 pitch, u32 width, u32 height, bool is_bgra) const override
+		{
+			ensure(is_bgra && pitch == width * 4 && data.size() == usz(pitch) * height);
+			std::lock_guard lock(g_frame_mutex);
+			g_frame_pixels = std::move(data);
+			g_frame_width = width;
+			g_frame_height = height;
+			++g_frame_serial;
+		}
 		void take_screenshot(std::vector<u8>&& data, u32 width, u32 height, bool is_bgra) override
 		{
 			std::thread([data = std::move(data), width, height, is_bgra]() mutable { save_screenshot(std::move(data), width, height, is_bgra); }).detach();
@@ -924,11 +940,13 @@ namespace
 			if (fs::is_file(g_local_dir + "dzn_probe"))
 				_putenv_s("DZN_PROBE", "0");
 
+#ifdef HAVE_VULKAN
 			// Errors and warnings from the Vulkan driver (Mesa Dozen), with Mesa's source file:line.
 			uwp_vkshim_log = [](const char* where, const char* text)
 			{
 				vk_drv_log.error("%s: %s", where, text);
 			};
+#endif
 
 			sys_log.always()("RPCS3 UWP shell starting");
 			sys_log.always()("%s", utils::get_system_info());
@@ -944,17 +962,33 @@ namespace
 			g_main_thread_id = GetCurrentThreadId();
 			create_callbacks();
 
-			Emu.SetSupportedRenderers({video_renderer::null, video_renderer::vulkan});
+			std::set<video_renderer> renderers{video_renderer::null};
+#ifdef HAVE_D3D12
+			renderers.insert(video_renderer::d3d12);
+#endif
+#ifdef HAVE_VULKAN
+			renderers.insert(video_renderer::vulkan);
+#endif
+			Emu.SetSupportedRenderers(std::move(renderers));
 			Emu.SetHasGui(false);
 			Emu.SetHeadless(false); // headless mode would force the null renderer
 			Emu.SetUsr("00000001");
 			Emu.Init();
 
-			// Always Vulkan through Mesa's Dozen (D3D12). Emu.Init's default renderer is Null, so a fresh
-			// config.yml says Null; it must not be taken as a choice. An empty LocalState/null_renderer
-			// file forces the null renderer for CPU-only tests.
+			// Native builds select D3D12. Keep explicit null/Vulkan switches for
+			// diagnostics and comparison with the original Dozen path.
 			const bool use_null = fs::is_file(g_local_dir + "null_renderer");
-			g_cfg.video.renderer.set(use_null ? video_renderer::null : video_renderer::vulkan);
+			auto backend = video_renderer::null;
+#ifdef HAVE_VULKAN
+			backend = video_renderer::vulkan;
+#endif
+#ifdef HAVE_D3D12
+			backend = video_renderer::d3d12;
+#ifdef HAVE_VULKAN
+			if (fs::is_file(g_local_dir + "vulkan_renderer")) backend = video_renderer::vulkan;
+#endif
+#endif
+			g_cfg.video.renderer.set(use_null ? video_renderer::null : backend);
 			sys_log.always()("UWP: renderer: %s", g_cfg.video.renderer.get());
 			// XAudio2 sound; an empty LocalState/null_audio file turns it off.
 			const bool null_audio = fs::is_file(g_local_dir + "null_audio");
@@ -1049,15 +1083,18 @@ namespace
 				g_uwp_usleep_spin_us = std::clamp<u64>(v, 1, 5000);
 			}
 			sys_log.always()("UWP: usleep spin: last %u us", g_uwp_usleep_spin_us);
+#ifdef HAVE_VULKAN
 			// Off by default: on .51 CreatePipelineLibrary removed the D3D12 device on the Xbox.
 			g_uwp_pso_library = fs::is_file(g_local_dir + "pso_library") && !fs::is_file(g_local_dir + "no_pso_library");
 			sys_log.always()("UWP: D3D12 PSO library: %s", g_uwp_pso_library ? "on" : "off");
+#endif
 			g_mem_watch = !fs::is_file(g_local_dir + "no_mem_watch");
 			sys_log.always()("UWP: app memory poll every second: %s", g_mem_watch ? "on" : "off");
 			g_uwp_um_wait = fs::is_file(g_local_dir + "um_wait");
 			sys_log.always()("UWP: CPU waitx %d, waitpkg %d; short sleeps %s", +utils::has_waitx(), +utils::has_waitpkg(),
 				g_uwp_um_wait && utils::has_um_wait() ? "pause the core (um_wait)" : utils::has_appropriate_um_wait() ? "pause the core" : "yield");
 			g_uwp_config_override_path = g_local_dir + "config_override.yml";
+#ifdef HAVE_VULKAN
 			// Stencil masks and depth bias are baked into the Vulkan pipelines so Dozen builds their
 			// D3D12 PSOs in the background, not at the draw (hiccups in Portal 2). An empty
 			// LocalState/dynamic_stencil_bias file brings back RPCS3's dynamic state.
@@ -1071,6 +1108,7 @@ namespace
 			// (swapchain_uwp.hpp). An empty LocalState/sync_present_copy file keeps it on RSX.
 			vk::g_uwp_async_present_copy = !fs::is_file(g_local_dir + "sync_present_copy");
 			sys_log.always()("UWP: frame copy to the shell on %s", vk::g_uwp_async_present_copy ? "its own thread" : "the RSX thread");
+#endif
 			// LLVM precompilation compiles every module in dev_flash (~580) before the XMB starts:
 			// 36+ minutes on the first boot on the Xbox. Without it only the modules that load get
 			// compiled (the rest when first used). An empty LocalState/precompile file turns it on.
@@ -1096,6 +1134,7 @@ namespace
 				g_cfg.video.vk.vram_allocation_limit.set(vram_mb);
 				sys_log.always()("UWP: VRAM allocation limit: %u MB", vram_mb);
 			}
+#ifdef HAVE_VULKAN
 			// Largest descriptor subpool per shader program (RPCS3 default 4096 sets); test switch.
 			if (fs::file f{g_local_dir + "desc_pool_max"})
 			{
@@ -1110,6 +1149,7 @@ namespace
 				g_uwp_pipeline_limit = static_cast<u32>(std::strtoul(f.to_string().c_str(), nullptr, 10));
 			}
 			sys_log.always()("UWP: pipeline limit: %u", g_uwp_pipeline_limit);
+#endif
 			// PS3 networking: RPCS3 ships with the network "Disconnected"; turn it on once so the XMB
 			// and games see an internet connection (the menu's Network setting can switch it off again,
 			// which then sticks). PSN stays off until an RPCN login succeeds (Settings > RPCN account).

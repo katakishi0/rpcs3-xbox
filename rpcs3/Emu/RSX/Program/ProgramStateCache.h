@@ -341,7 +341,10 @@ public:
 			{
 				m_cache_miss_flag = (I->second == __null_pipeline_handle);
 #ifdef RPCS3_UWP
-				if (I->second) I->second->uwp_last_use = get_system_time();
+				if constexpr (requires(pipeline_type* p) { p->uwp_last_use; })
+				{
+					if (I->second) I->second->uwp_last_use = get_system_time();
+				}
 #endif
 				return { I->second.get(), &vertex_program, &fragment_program };
 			}
@@ -355,7 +358,10 @@ public:
 			{
 				m_cache_miss_flag = (I->second == __null_pipeline_handle);
 #ifdef RPCS3_UWP
-				if (I->second) I->second->uwp_last_use = get_system_time();
+				if constexpr (requires(pipeline_type* p) { p->uwp_last_use; })
+				{
+					if (I->second) I->second->uwp_last_use = get_system_time();
+				}
 #endif
 				return { I->second.get(), &vertex_program, &fragment_program };
 			}
@@ -385,7 +391,10 @@ public:
 				auto& pipe_result = m_storage[key];
 				pipe_result = std::move(pipeline);
 #ifdef RPCS3_UWP
-				pipe_result->uwp_last_use = get_system_time();
+				if constexpr (requires(pipeline_type* p) { p->uwp_last_use; })
+				{
+					pipe_result->uwp_last_use = get_system_time();
+				}
 #endif
 				return pipe_result.get();
 			};
@@ -403,7 +412,10 @@ public:
 				auto& pipe_result = m_storage[key];
 				pipe_result = std::move(pipeline);
 #ifdef RPCS3_UWP
-				pipe_result->uwp_last_use = get_system_time();
+				if constexpr (requires(pipeline_type* p) { p->uwp_last_use; })
+				{
+					pipe_result->uwp_last_use = get_system_time();
+				}
 #endif
 				return pipe_result.get();
 			};

@@ -62,6 +62,15 @@ target_include_directories(rpcs3_emu
 )
 
 # Utilities
+if(RPCS3_UWP_D3D12)
+    include(RSX/D3D12/Sources.cmake)
+    target_sources(rpcs3_emu PRIVATE ${RPCS3_D3D12_SOURCES})
+    set_source_files_properties(${RPCS3_D3D12_SOURCES} PROPERTIES
+        COMPILE_DEFINITIONS WINAPI_FAMILY=WINAPI_FAMILY_APP)
+    target_compile_definitions(rpcs3_emu PUBLIC HAVE_D3D12)
+    target_link_libraries(rpcs3_emu PUBLIC d3d12 dxgi d3dcompiler dxguid windowsapp)
+endif()
+
 target_sources(rpcs3_emu PRIVATE
     ../util/atomic.cpp
     ../util/console.cpp

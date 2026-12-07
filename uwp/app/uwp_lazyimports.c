@@ -88,6 +88,13 @@ void* uwp_lazy_resolve(lazy_desc* d)
 }
 
 /* Thunk: jump to the bound function; on the first call save the argument registers and bind. */
+#ifdef _MSC_VER
+/* The x64 MSVC thunks are generated as MASM with proper unwind metadata. */
+#define UWP_LAZY_DEFINE(dll, fn, fb) \
+	lazy_desc uwp_lazy_##fn = {dll, #fn, (void*)&fb, 0}; \
+	extern void fn(void); \
+	void* __imp_##fn = (void*)&fn;
+#else
 #define UWP_LAZY_DEFINE(dll, fn, fb) \
 	lazy_desc uwp_lazy_##fn = {dll, #fn, (void*)&fb, 0}; \
 	extern void fn(void); \
@@ -99,6 +106,7 @@ void* uwp_lazy_resolve(lazy_desc* d)
 		"\tleaq uwp_lazy_" #fn "(%rip), %rcx\n\tcall uwp_lazy_resolve\n" \
 		"\tmovdqu 0x20(%rsp), %xmm0\n\tmovdqu 0x30(%rsp), %xmm1\n\tmovdqu 0x40(%rsp), %xmm2\n\tmovdqu 0x50(%rsp), %xmm3\n" \
 		"\taddq $0x68, %rsp\n\tpopq %r9\n\tpopq %r8\n\tpopq %rdx\n\tpopq %rcx\n\tjmp *%rax\n");
+#endif
 
 UWP_LAZY_LIST(UWP_LAZY_DEFINE)
 

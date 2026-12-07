@@ -1,0 +1,50 @@
+cmake_minimum_required(VERSION 3.28)
+project(rpcs3_d3d12_check LANGUAGES CXX)
+if(NOT MSVC)
+    message(FATAL_ERROR "This check requires MSVC or clang-cl and the Windows SDK")
+endif()
+get_filename_component(RPCS3_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+include(${RPCS3_ROOT}/rpcs3/Emu/RSX/D3D12/Sources.cmake)
+add_library(rpcs3_d3d12_check STATIC ${RPCS3_D3D12_SOURCES}
+    ${RPCS3_ROOT}/rpcs3/Emu/RSX/Core/RSXRendererFactory.cpp)
+target_compile_features(rpcs3_d3d12_check PRIVATE cxx_std_23)
+target_compile_definitions(rpcs3_d3d12_check PRIVATE RPCS3_UWP HAVE_D3D12
+    WINAPI_FAMILY=WINAPI_FAMILY_APP _WIN32_WINNT=0x0A00 NOMINMAX WIN32_LEAN_AND_MEAN
+    UNICODE _UNICODE)
+target_compile_options(rpcs3_d3d12_check PRIVATE /EHsc /permissive- /Zc:preprocessor /bigobj /arch:AVX2 /utf-8)
+target_include_directories(rpcs3_d3d12_check PRIVATE
+    ${RPCS3_ROOT} ${RPCS3_ROOT}/rpcs3 ${RPCS3_ROOT}/3rdparty
+    ${RPCS3_ROOT}/3rdparty/asmjit/asmjit/src
+    ${RPCS3_ROOT}/3rdparty/xxHash
+    ${RPCS3_ROOT}/3rdparty/yaml-cpp/yaml-cpp/include
+    ${RPCS3_ROOT}/3rdparty/cereal/include)
+# This target verifies all imported translation units and the current factory
+# against the real core headers under the Windows SDK APP partition. It does
+# not link the emulator or claim to produce an installable UWP application.
+
+add_executable(d3d12_presentation_test presentation_test.cpp
+    ${RPCS3_ROOT}/rpcs3/Emu/RSX/D3D12/D3D12UwpPresentation.cpp)
+target_compile_features(d3d12_presentation_test PRIVATE cxx_std_23)
+target_compile_options(d3d12_presentation_test PRIVATE /EHsc /utf-8 /Zc:preprocessor)
+target_compile_definitions(d3d12_presentation_test PRIVATE RPCS3_UWP
+    WINAPI_FAMILY=WINAPI_FAMILY_APP NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+target_include_directories(d3d12_presentation_test PRIVATE ${RPCS3_ROOT} ${RPCS3_ROOT}/rpcs3)
+target_link_libraries(d3d12_presentation_test PRIVATE d3d12 dxgi windowsapp)
+enable_testing()
+add_test(NAME d3d12_presentation COMMAND d3d12_presentation_test)
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+get_filename_component(MSVC_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
+find_program(MASM_EXECUTABLE ml64 HINTS "${MSVC_BIN}" REQUIRED)
+set(THUNK_ASM ${CMAKE_CURRENT_BINARY_DIR}/lazy_test.asm)
+set(THUNK_OBJ ${CMAKE_CURRENT_BINARY_DIR}/lazy_test.obj)
+add_custom_command(OUTPUT ${THUNK_ASM}
+    COMMAND ${Python3_EXECUTABLE} ${RPCS3_ROOT}/uwp/app/gen_lazy_masm.py
+        ${CMAKE_CURRENT_SOURCE_DIR}/lazy_thunk_test.cpp ${THUNK_ASM}
+    DEPENDS lazy_thunk_test.cpp ${RPCS3_ROOT}/uwp/app/gen_lazy_masm.py)
+add_custom_command(OUTPUT ${THUNK_OBJ}
+    COMMAND ${MASM_EXECUTABLE} /nologo /c /Fo${THUNK_OBJ} ${THUNK_ASM}
+    DEPENDS ${THUNK_ASM} VERBATIM)
+set_source_files_properties(${THUNK_OBJ} PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
+add_executable(uwp_lazy_thunk_test lazy_thunk_test.cpp ${THUNK_OBJ})
+add_test(NAME uwp_lazy_thunk COMMAND uwp_lazy_thunk_test)

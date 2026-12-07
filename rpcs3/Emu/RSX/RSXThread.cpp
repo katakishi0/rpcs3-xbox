@@ -57,7 +57,7 @@ rsx::frame_capture_data frame_capture;
 extern CellGcmOffsetTable offsetTable;
 extern thread_local std::string(*g_tls_log_prefix)();
 
-#ifdef RPCS3_UWP
+#if defined(RPCS3_UWP) && defined(HAVE_VULKAN)
 namespace vk
 {
 	extern atomic_t<u64> g_uwp_fence_wait_us, g_uwp_fence_waits; // VK/vkutils/sync.cpp
@@ -69,6 +69,22 @@ namespace vk
 namespace rsx
 {
 #ifdef RPCS3_UWP
+    struct uwp_vulkan_metrics
+    {
+        u64 fence_wait_us{}, fence_waits{}, pipelines{}, submit_us{}, present_wait_us{}, present_copy_us{};
+    };
+    static uwp_vulkan_metrics get_uwp_vulkan_metrics()
+    {
+#ifdef HAVE_VULKAN
+        if (g_cfg.video.renderer == video_renderer::vulkan)
+            return {vk::g_uwp_fence_wait_us.load(), vk::g_uwp_fence_waits.load(),
+                vk::g_uwp_pipelines_created.load(), vk::g_uwp_submit_us.load(),
+                vk::g_uwp_present_wait_us.load(), vk::g_uwp_present_copy_us.load()};
+#endif
+        // These counters describe Dozen/Vulkan only; other backends do not
+        // contribute to them and must not require Vulkan objects at link time.
+        return {};
+    }
 	// Set by the app's memory poll (uwp_main.cpp) and the perf overlay: when they last ran, longest run.
 	atomic_t<u64> g_uwp_mem_poll_at_us = 0, g_uwp_mem_poll_max_us = 0;
 	atomic_t<u64> g_uwp_overlay_update_at_us = 0, g_uwp_overlay_update_max_us = 0;
@@ -2064,7 +2080,8 @@ namespace rsx
 	flags32_t thread::read_barrier(u32 memory_address, u32 memory_range, bool unconditional)
 	{
 		flags32_t zcull_flags = (unconditional)? reports::sync_none : reports::sync_defer_copy;
-		return zcull_ctrl->read_barrier(this, memory_address, memory_range, zcull_flags);
+		return m_renderer->read_barrier(memory_address, memory_range, unconditional) |
+			zcull_ctrl->read_barrier(this, memory_address, memory_range, zcull_flags);
 	}
 
 	void thread::notify_zcull_info_changed()
@@ -2258,6 +2275,10 @@ namespace rsx
 	void thread::pause()
 	{
 		external_interrupt_lock++;
+		{
+			reader_lock lock(m_renderer_lock);
+			if (m_renderer) m_renderer->on_pause_request();
+		}
 
 		while (!external_interrupt_ack && !is_stopped())
 		{
@@ -2428,10 +2449,10 @@ namespace rsx
 		{
 			static u64 s_last_flip = 0, s_last_idle = 0, s_last_gpu_wait = 0, s_last_gpu_waits = 0;
 			const u64 now = get_system_time(), idle = performance_counters.idle_time;
-			const u64 gpu_wait = vk::g_uwp_fence_wait_us, gpu_waits = vk::g_uwp_fence_waits;
+			const u64 gpu_wait = get_uwp_vulkan_metrics().fence_wait_us, gpu_waits = get_uwp_vulkan_metrics().fence_waits;
 			static u64 s_last_pipelines = 0, s_last_submit = 0, s_last_pwait = 0, s_last_pcopy = 0;
-			const u64 pipelines = vk::g_uwp_pipelines_created;
-			const u64 submit_us = vk::g_uwp_submit_us, pwait_us = vk::g_uwp_present_wait_us, pcopy_us = vk::g_uwp_present_copy_us;
+			const u64 pipelines = get_uwp_vulkan_metrics().pipelines;
+			const u64 submit_us = get_uwp_vulkan_metrics().submit_us, pwait_us = get_uwp_vulkan_metrics().present_wait_us, pcopy_us = get_uwp_vulkan_metrics().present_copy_us;
 			static uwp_fifo_counters s_last_fifo;
 			const uwp_fifo_counters& fc = g_uwp_fifo;
 			if (s_last_flip && (now - s_last_flip >= 250'000 || uwp_hitch))
@@ -2497,7 +2518,7 @@ namespace rsx
 			const auto win_reset_tel = [&]()
 			{
 				s_win_frame_max = s_win_50 = s_win_100 = 0;
-				s_win_gpu_wait = vk::g_uwp_fence_wait_us.load(), s_win_submit = vk::g_uwp_submit_us.load(), s_win_pwait = vk::g_uwp_present_wait_us.load(), s_win_pipelines = vk::g_uwp_pipelines_created.load();
+				s_win_gpu_wait = get_uwp_vulkan_metrics().fence_wait_us, s_win_submit = get_uwp_vulkan_metrics().submit_us, s_win_pwait = get_uwp_vulkan_metrics().present_wait_us, s_win_pipelines = get_uwp_vulkan_metrics().pipelines;
 				g_uwp_tel_stutters.clear();
 			};
 
@@ -2568,10 +2589,10 @@ namespace rsx
 					rep.rsx_busy = busy(rsx_cycles - s_win_rsx_cycles), rep.rsx_idle = 100. * s_win_idle / (now - s_win_start);
 					rep.draws = s_win_draws / frames, rep.submits = s_win_submits / frames;
 					rep.setup_ms = s_win_setup / frames / 1000., rep.vertex_ms = s_win_vertex / frames / 1000., rep.texture_ms = s_win_tex / frames / 1000., rep.draw_ms = s_win_draw / frames / 1000.;
-					rep.gpu_wait_ms = (vk::g_uwp_fence_wait_us.load() - s_win_gpu_wait) / frames / 1000.;
-					rep.submit_ms = (vk::g_uwp_submit_us.load() - s_win_submit) / frames / 1000.;
-					rep.present_wait_ms = (vk::g_uwp_present_wait_us.load() - s_win_pwait) / frames / 1000.;
-					rep.new_pipelines = vk::g_uwp_pipelines_created.load() - s_win_pipelines;
+					rep.gpu_wait_ms = (get_uwp_vulkan_metrics().fence_wait_us - s_win_gpu_wait) / frames / 1000.;
+					rep.submit_ms = (get_uwp_vulkan_metrics().submit_us - s_win_submit) / frames / 1000.;
+					rep.present_wait_ms = (get_uwp_vulkan_metrics().present_wait_us - s_win_pwait) / frames / 1000.;
+					rep.new_pipelines = get_uwp_vulkan_metrics().pipelines - s_win_pipelines;
 					std::sort(rep.ppu.begin(), rep.ppu.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
 					std::sort(rep.spu.begin(), rep.spu.end(), std::greater<>());
 					rep.stutters = std::move(g_uwp_tel_stutters);

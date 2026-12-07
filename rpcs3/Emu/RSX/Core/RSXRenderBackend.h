@@ -129,6 +129,10 @@ namespace rsx
 		// Sync
 		virtual bool release_GCM_label(u32 /*type*/, u32 /*address*/, u32 /*value*/) { return false; }
 		virtual void on_semaphore_acquire_wait() {}
+		virtual flags32_t read_barrier(u32, u32, bool) { return 0; }
+		virtual bool begin_cpu_memory_access(u32, u32) { return false; }
+		virtual void end_cpu_memory_access() noexcept {}
+		virtual void on_pause_request() {}
 
 		// Host part of a sync hint. The core forwards the hint to ZCULL first.
 		virtual void on_sync_hint(FIFO::interrupt_hint /*hint*/, reports::sync_hint_payload_t /*payload*/) {}

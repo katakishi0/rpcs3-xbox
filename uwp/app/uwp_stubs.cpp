@@ -23,10 +23,12 @@ extern "C"
 	}
 
 	// MSVC intrinsic used by some code paths; MinGW doesn't provide an out-of-line copy.
+#ifndef _MSC_VER
 	void __movsb(unsigned char* dst, const unsigned char* src, size_t n)
 	{
 		__asm__ __volatile__("rep movsb" : "+D"(dst), "+S"(src), "+c"(n) : : "memory");
 	}
+#endif
 }
 
 // Input configuration globals live in the Qt frontend on desktop.

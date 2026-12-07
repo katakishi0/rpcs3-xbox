@@ -1,0 +1,82 @@
+#include "D3D12UwpPresentation.h"
+#include "d3dx12.h"
+#include <winrt/base.h>
+#include <stdexcept>
+
+using Microsoft::WRL::ComPtr;
+
+namespace d3d12
+{
+std::pair<ComPtr<ID3D12Device>, ComPtr<ID3D12CommandQueue>> create_uwp_device()
+{
+    ComPtr<ID3D12Device> device;
+    winrt::check_hresult(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(device.GetAddressOf())));
+    const D3D12_COMMAND_QUEUE_DESC desc{D3D12_COMMAND_LIST_TYPE_DIRECT};
+    ComPtr<ID3D12CommandQueue> queue;
+    winrt::check_hresult(device->CreateCommandQueue(&desc, IID_PPV_ARGS(queue.GetAddressOf())));
+    return {std::move(device), std::move(queue)};
+}
+
+cpu_frame readback_uwp_frame(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Resource* image)
+{
+    const auto desc = image->GetDesc();
+    // The existing XAML shell consumes SDR BGRA8. Other output encodings need
+    // a color-aware GPU presentation path before they can be enabled here.
+    if (desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM) throw std::invalid_argument("UWP presentation requires SDR RGBA8");
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
+    UINT rows = 0;
+    UINT64 row_bytes = 0, total_bytes = 0;
+    device->GetCopyableFootprints(&desc, 0, 1, 0, &footprint, &rows, &row_bytes, &total_bytes);
+    ComPtr<ID3D12Resource> staging;
+    const CD3DX12_HEAP_PROPERTIES heap(D3D12_HEAP_TYPE_READBACK);
+    const auto buffer = CD3DX12_RESOURCE_DESC::Buffer(total_bytes);
+    winrt::check_hresult(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
+        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(staging.GetAddressOf())));
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> commands;
+    winrt::check_hresult(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(allocator.GetAddressOf())));
+    winrt::check_hresult(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr,
+        IID_PPV_ARGS(commands.GetAddressOf())));
+    auto transition = CD3DX12_RESOURCE_BARRIER::Transition(image, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    commands->ResourceBarrier(1, &transition);
+    const CD3DX12_TEXTURE_COPY_LOCATION source(image, 0), destination(staging.Get(), footprint);
+    commands->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+    transition = CD3DX12_RESOURCE_BARRIER::Transition(image, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    commands->ResourceBarrier(1, &transition);
+    winrt::check_hresult(commands->Close());
+    ID3D12CommandList* lists[]{commands.Get()};
+    queue->ExecuteCommandLists(1, lists);
+    ComPtr<ID3D12Fence> fence;
+    winrt::check_hresult(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(fence.GetAddressOf())));
+    winrt::handle event(CreateEventExW(nullptr, nullptr, 0, EVENT_MODIFY_STATE | SYNCHRONIZE));
+    if (!event) winrt::throw_last_error();
+    winrt::check_hresult(fence->SetEventOnCompletion(1, event.get()));
+    winrt::check_hresult(queue->Signal(fence.Get(), 1));
+    while (fence->GetCompletedValue() < 1)
+    {
+        if (WaitForSingleObjectEx(event.get(), 1000, FALSE) == WAIT_FAILED) winrt::throw_last_error();
+        winrt::check_hresult(device->GetDeviceRemovedReason());
+    }
+    winrt::check_hresult(device->GetDeviceRemovedReason());
+    void* mapped = nullptr;
+    const CD3DX12_RANGE read_range(0, total_bytes);
+    winrt::check_hresult(staging->Map(0, &read_range, &mapped));
+    const std::uint32_t width = static_cast<std::uint32_t>(desc.Width);
+    std::vector<std::uint8_t> pixels(std::size_t(width) * rows * 4);
+    for (UINT y = 0; y < rows; ++y)
+    {
+        const auto* src = static_cast<const std::uint8_t*>(mapped) + footprint.Offset + std::size_t(y) * footprint.Footprint.RowPitch;
+        auto* dst = pixels.data() + std::size_t(y) * width * 4;
+        for (std::uint32_t x = 0; x < width; ++x)
+        {
+            dst[x * 4] = src[x * 4 + 2];
+            dst[x * 4 + 1] = src[x * 4 + 1];
+            dst[x * 4 + 2] = src[x * 4];
+            dst[x * 4 + 3] = src[x * 4 + 3];
+        }
+    }
+    const CD3DX12_RANGE written(0, 0);
+    staging->Unmap(0, &written);
+    return {std::move(pixels), width, rows};
+}
+}

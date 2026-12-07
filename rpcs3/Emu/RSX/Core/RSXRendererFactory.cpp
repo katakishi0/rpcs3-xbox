@@ -4,6 +4,9 @@
 #include "Emu/IdManager.h"
 #include "Emu/RSX/RSXThread.h"
 #include "Emu/RSX/Null/NullGSRender.h"
+#ifdef HAVE_D3D12
+#include "Emu/RSX/D3D12/D3D12GSRender.h"
+#endif
 
 #if !defined(__APPLE__) && !defined(RPCS3_UWP)
 #include "Emu/RSX/GL/GLGSRender.h"
@@ -24,6 +27,12 @@ namespace rsx
 	{
 		switch (renderer)
 		{
+		case video_renderer::d3d12:
+#ifdef HAVE_D3D12
+			return video_renderer::d3d12;
+#else
+			return video_renderer::null;
+#endif
 		case video_renderer::opengl:
 #if !defined(__APPLE__) && !defined(RPCS3_UWP) // the Xbox build has no OpenGL
 			return video_renderer::opengl;
@@ -46,6 +55,10 @@ namespace rsx
 	{
 		switch (resolve_render_backend_type(renderer))
 		{
+#ifdef HAVE_D3D12
+		case video_renderer::d3d12:
+			return std::make_unique<D3D12GSRender>(ctx, display);
+#endif
 #if !defined(__APPLE__) && !defined(RPCS3_UWP)
 		case video_renderer::opengl:
 			return std::make_unique<GLGSRender>(ctx, display);

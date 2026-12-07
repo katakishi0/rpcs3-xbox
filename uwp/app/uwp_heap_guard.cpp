@@ -11,6 +11,12 @@
 #include <cstdint>
 #include <new>
 #include <atomic>
+#ifdef _MSC_VER
+#include <intrin.h>
+#define UWP_RETURN_ADDRESS() _ReturnAddress()
+#else
+#define UWP_RETURN_ADDRESS() __builtin_return_address(0)
+#endif
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
@@ -56,7 +62,7 @@ namespace
 		char buf[2048];
 		int n = std::snprintf(buf, sizeof(buf), "heap guard: %s: block %p (user %p), size 0x%zx, allocated from exe+0x%llx, freed from exe+0x%llx\n",
 			what, static_cast<void*>(h), user, h->size, static_cast<unsigned long long>(rva(h->caller)),
-			static_cast<unsigned long long>(rva(__builtin_return_address(0))));
+			static_cast<unsigned long long>(rva(UWP_RETURN_ADDRESS())));
 
 		// Bytes around the block: header and the start of the user data, then the tail.
 		const auto* b = reinterpret_cast<const unsigned char*>(h);
@@ -214,7 +220,7 @@ extern "C" void uwp_heap_guard_open_log(const wchar_t* path)
 	s_log = CreateFile2(path, GENERIC_WRITE, FILE_SHARE_READ, CREATE_ALWAYS, nullptr);
 }
 
-#define RA __builtin_return_address(0)
+#define RA UWP_RETURN_ADDRESS()
 void* operator new(std::size_t size) { return alloc_or_throw(size, 0, RA); }
 void* operator new[](std::size_t size) { return alloc_or_throw(size, 0, RA); }
 void* operator new(std::size_t size, const std::nothrow_t&) noexcept

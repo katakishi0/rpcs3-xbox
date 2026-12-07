@@ -40,6 +40,10 @@ Cold first start of the XMB compiles its PPU code with LLVM (~8.5 min); later st
 
 ## How it works
 
+An optional experimental native D3D12 backend is documented in
+[NATIVE_D3D12.md](NATIVE_D3D12.md). The default Linux/Zig build below continues
+to use Vulkan over Dozen.
+
 - `uwp/app`: XAML shell (UWP XAML, `Windows.UI.Xaml`; WinUI 3 doesn't run in UWP/Xbox apps). `uwp_main.cpp`
   sets Xbox defaults and test switches, `uwp_xaml.cpp` is the UI (menu, progress and error screens, pause
   menu), `uwp_frontend.cpp` is the menu logic behind it (game scan, installs, settings, boot),

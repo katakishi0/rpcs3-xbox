@@ -34,6 +34,9 @@ std::string g_android_cache_dir;
 // UWP: files outside the app's own folders (USB drives) are only reachable through the brokered
 // *FromApp APIs (broadFileSystemAccess capability). Each wrapper tries the plain call first and
 // falls back to the brokered one when access is denied.
+#ifdef _MSC_VER
+#include <fileapifromapp.h>
+#else
 extern "C"
 {
 	HANDLE WINAPI CreateFileFromAppW(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
@@ -45,6 +48,7 @@ extern "C"
 	BOOL WINAPI CopyFileFromAppW(LPCWSTR, LPCWSTR, BOOL);
 	BOOL WINAPI MoveFileFromAppW(LPCWSTR, LPCWSTR);
 }
+#endif
 
 namespace
 {
