@@ -186,13 +186,25 @@ if(USE_VULKAN)
 		# No Vulkan loader on UWP: a small shim loads Mesa's Dozen (Vulkan on D3D12) from the
 		# package. Headers come from Khronos Vulkan-Headers (RPCS3_UWP_VULKAN_INCLUDE_DIR).
 		set(UWP_VKSHIM_THUNKS ${CMAKE_BINARY_DIR}/uwp_vkshim/vkshim_thunks.c)
+		if(MSVC)
+			set(UWP_VKSHIM_GENERATOR_ARGS --masm)
+		endif()
 		add_custom_command(
 			OUTPUT ${UWP_VKSHIM_THUNKS}
 			COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/uwp_vkshim
-			COMMAND python3 ${CMAKE_SOURCE_DIR}/uwp/vkshim/gen_vkshim.py ${UWP_VKSHIM_THUNKS}
+			COMMAND python ${CMAKE_SOURCE_DIR}/uwp/vkshim/gen_vkshim.py ${UWP_VKSHIM_THUNKS} ${UWP_VKSHIM_GENERATOR_ARGS}
 				${RPCS3_UWP_VULKAN_INCLUDE_DIR}/vulkan/vulkan_core.h ${RPCS3_UWP_VULKAN_INCLUDE_DIR}/vulkan/vulkan_win32.h
 			DEPENDS ${CMAKE_SOURCE_DIR}/uwp/vkshim/gen_vkshim.py)
 		add_library(uwp_vkshim STATIC ${CMAKE_SOURCE_DIR}/uwp/vkshim/vkshim.cpp ${UWP_VKSHIM_THUNKS})
+		if(MSVC)
+			get_filename_component(UWP_VK_COMPILER_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
+			find_program(UWP_VK_MASM ml64 HINTS "${UWP_VK_COMPILER_BIN}" REQUIRED)
+			set(UWP_VKSHIM_OBJ ${CMAKE_BINARY_DIR}/uwp_vkshim/vkshim_thunks.obj)
+			add_custom_command(OUTPUT ${UWP_VKSHIM_OBJ}
+				COMMAND ${UWP_VK_MASM} /nologo /c /Fo${UWP_VKSHIM_OBJ} ${UWP_VKSHIM_THUNKS}.asm
+				DEPENDS ${UWP_VKSHIM_THUNKS})
+			target_sources(uwp_vkshim PRIVATE ${UWP_VKSHIM_OBJ})
+		endif()
 		target_include_directories(uwp_vkshim SYSTEM PUBLIC ${RPCS3_UWP_VULKAN_INCLUDE_DIR})
 		target_compile_definitions(uwp_vkshim PRIVATE VK_USE_PLATFORM_WIN32_KHR)
 
@@ -328,13 +340,19 @@ elseif(RPCS3_UWP)
 	add_library(3rdparty_ffmpeg INTERFACE)
 	target_include_directories(3rdparty_ffmpeg SYSTEM INTERFACE "ffmpeg/include")
 	if(RPCS3_UWP_FFMPEG_LIB_DIR)
-		target_link_libraries(3rdparty_ffmpeg INTERFACE
-			${RPCS3_UWP_FFMPEG_LIB_DIR}/libavformat.a
-			${RPCS3_UWP_FFMPEG_LIB_DIR}/libavcodec.a
-			${RPCS3_UWP_FFMPEG_LIB_DIR}/libswscale.a
-			${RPCS3_UWP_FFMPEG_LIB_DIR}/libswresample.a
-			${RPCS3_UWP_FFMPEG_LIB_DIR}/libavutil.a
-			bcrypt)
+        if(MSVC)
+            set(UWP_FFMPEG_PREFIX "")
+            set(UWP_FFMPEG_SUFFIX ".lib")
+        else()
+            set(UWP_FFMPEG_PREFIX "lib")
+            set(UWP_FFMPEG_SUFFIX ".a")
+        endif()
+        foreach(component avformat avcodec swscale swresample avutil)
+            target_link_libraries(3rdparty_ffmpeg INTERFACE
+                ${RPCS3_UWP_FFMPEG_LIB_DIR}/${UWP_FFMPEG_PREFIX}${component}${UWP_FFMPEG_SUFFIX})
+        endforeach()
+        target_link_libraries(3rdparty_ffmpeg INTERFACE bcrypt)
+
 	endif()
 endif()
 

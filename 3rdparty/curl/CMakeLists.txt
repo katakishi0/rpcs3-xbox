@@ -22,6 +22,10 @@ else()
 		# wldap32 is not available to UWP apps on Xbox
 		set(CURL_DISABLE_LDAP ON CACHE INTERNAL "")
 		set(USE_WIN32_LDAP OFF CACHE INTERNAL "")
+		# Do not accidentally link desktop DLLs discovered in a host Python/
+		# package-manager prefix. The package's HTTP path retains zlib/gzip.
+		set(CURL_ZSTD OFF CACHE STRING "UWP HTTP compression" FORCE)
+		set(CURL_BROTLI OFF CACHE STRING "UWP HTTP compression" FORCE)
 	endif()
 	if(WIN32)
 		set(ENABLE_UNICODE ON CACHE INTERNAL "")
