@@ -91,7 +91,8 @@ The build does not install the application or the certificate.
 
 To package completed executables, use `uwp/package/package-msvc.ps1` with
 `-BuildDirectory`, `-OutputPath`, `-CertificatePath`, `-UwpCrtPackage` (the SDK's signed x64 `Microsoft.VCLibs.x64.14.00.appx`)
-and `-Python`. Alternatively, `-CrtDirectory` can point to extracted UWP
+`-WinUiNuget` (the official Microsoft.UI.Xaml 2.8.7 NuGet archive), and
+`-Python`. Alternatively, `-CrtDirectory` can point to extracted UWP
 `*_app.dll` files; the ordinary OneCore CRT DLLs do not replace the App CRT.
 The script stages a new layout, sets the manifest Publisher from the PFX,
 copies the UWP App CRT and SDK FXC DLL, audits PE imports, runs MakeAppx and
@@ -128,4 +129,62 @@ without installing/trusting the certificate. The public certificate was
 exported alongside the package. No package, certificate or application was
 installed or launched during this verification. Xbox/game execution and WACK
 were not tested. The existing Microsoft.UI.Xaml.2.8 framework dependency in
-the manifest remains required.
+the manifest remained required in that initial package.
+
+The subsequent `SelfContained.msix` layout embeds WinUI 2.8.7, its assets,
+license, and 136 activatable classes alongside the App CRT and FXC DLLs.
+`embed_winui.py` omits the framework detector registrations so WinUI uses
+app-local URIs, and merges the original PRI into the RPCS3Xbox main map.
+The merge checks all 190 resource names and 13,875 candidates, including
+26 embedded resources, against the original. No PackageDependency remains;
+Windows.Universal platform APIs still come from the operating system.
+This is static packaging validation, without installing or running the app.
+## Startup splash hang fix (2026-12-07)
+
+The installed 0.1.35.19 process was sampled noninvasively with CDB. Its main
+thread was sleeping inside `report_fatal_error`, called by the static
+`s_exception_handler_set` initializer before CRT initialization completed.
+The caller's failure branch and string identified
+`SetUnhandledExceptionFilter() failed.` The API returns the previous filter;
+a null previous filter is normal and must not be treated as registration
+failure. `Utilities/Thread.cpp` now registers it without this invalid check.
+The checked return from `AddVectoredExceptionHandler` remains unchanged.
+
+Version 0.1.35.20 includes this fix. Linker maps are generated alongside the
+MSVC executable to resolve startup failures even in Release builds. Startup
+validation stops a separate unpackaged copy at `wWinMain`; it does not
+establish packaged XAML, gameplay or Xbox behavior. No package or certificate
+is installed by this validation.
+
+The next startup check exposed an additional initialization-order bug:
+`vm::g_base_addr` called `utils::VirtualAlloc2` before its imported-function
+pointer was initialized. The UWP memory API aliases in `vm_native.cpp` now
+use direct wrappers, avoiding cross-translation-unit initialization order.
+The complete corrected executable reached the `wWinMain` breakpoint
+(`STARTUP_REACHED_WWINMAIN_PASS`, `build-native-d3d12/startup-fixed2.log`).
+The final artifact has the suffix `SelfContained-StartupFix.msix`.
+## Renderer selection
+
+Settings > Renderer selects Default (Vulkan / Dozen) or D3D12 native when
+both backends are compiled. The Renderer entry is saved in config.yml and
+is preserved on application startup. The selection takes effect at the next
+game boot; the running backend is not replaced. Single-backend builds only
+list the backend they provide. LocalState/null_renderer and vulkan_renderer
+remain explicit diagnostic overrides.
+
+For an MSVC dual-backend build configure `USE_VULKAN=ON` and
+`RPCS3_UWP_D3D12=ON`, and set `RPCS3_UWP_VULKAN_INCLUDE_DIR` to Vulkan-Headers
+include. The Vulkan shim generator supports MASM thunks on MSVC. Package the
+UWP `vulkan_dzn.dll`, `dxcompiler.dll`, `dxil.dll` and their redistribution
+licenses using `package-msvc.ps1 -VulkanRuntimeDirectory` alongside the native
+backend dependencies. This directory must contain `Mesa-LICENSE.rst`,
+`Mesa-MIT-LICENSE.txt` and `DXC-LICENSE.txt` as well as those three DLLs.
+
+The local 0.1.35.21 MSVC Release build linked both D3D12GSRender and VKGSRender
+with LLVM enabled. A separate unpackaged copy again reached wWinMain under
+CDB (`startup-dual.log`). The Dozen DLL and global version entry point loaded
+in an unpackaged smoke check; creating an instance in that context returned
+VK_ERROR_INITIALIZATION_FAILED. Packaged Vulkan device creation, switching
+through the UI, games and Xbox hardware have not been validated. The runtime
+DLLs used for the package were copied from the local Shadps4-UWP UWP runtime
+(Release) and are included directly, with their licenses and the App CRT.

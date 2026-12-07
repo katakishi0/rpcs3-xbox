@@ -181,9 +181,23 @@ namespace utils
 #define CreateFileMappingW utils::uwp_mem::create_file_mapping
 #define MapViewOfFileEx utils::uwp_mem::map_view_ex
 
-	inline const auto VirtualAlloc2 = &::VirtualAlloc2FromApp;
-	inline const auto MapViewOfFile3 = &uwp_mem::map_view_3;
-	inline const auto UnmapViewOfFile2 = &::UnmapViewOfFile2;
+	// Imported function addresses can require dynamic initialization with MSVC.
+	// Guest memory is reserved by another translation unit's static initializer,
+	// so call through wrappers instead of potentially uninitialized pointers.
+	inline PVOID VirtualAlloc2(HANDLE process, PVOID base, SIZE_T size, ULONG type,
+		ULONG prot, MEM_EXTENDED_PARAMETER* params, ULONG count)
+	{
+		return ::VirtualAlloc2FromApp(process, base, size, type, prot, params, count);
+	}
+	inline PVOID MapViewOfFile3(HANDLE mapping, HANDLE process, PVOID base, ULONG64 offset,
+		SIZE_T size, ULONG type, ULONG prot, MEM_EXTENDED_PARAMETER* params, ULONG count)
+	{
+		return uwp_mem::map_view_3(mapping, process, base, offset, size, type, prot, params, count);
+	}
+	inline BOOL UnmapViewOfFile2(HANDLE process, PVOID base, ULONG flags)
+	{
+		return ::UnmapViewOfFile2(process, base, flags);
+	}
 
 	bool has_win10_memory_mapping_api()
 	{

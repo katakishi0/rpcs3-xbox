@@ -2,6 +2,8 @@
 # Each vkXxx symbol jumps through uwp_vk_ptrs[i], which vkshim.cpp fills from the driver.
 # Usage: gen_vkshim.py <out.c> <vulkan_core.h> [more headers...]
 import re, sys
+masm = '--masm' in sys.argv
+sys.argv = [arg for arg in sys.argv if arg != '--masm']
 
 # Entry points implemented in vkshim.cpp itself (they load the driver first).
 in_c = {"vkCreateInstance", "vkGetInstanceProcAddr", "vkEnumerateInstanceExtensionProperties",
@@ -19,8 +21,15 @@ with open(sys.argv[1], "w") as f:
     for n in names:
         f.write('\t"%s",\n' % n)
     f.write("};\nconst size_t uwp_vk_count = %d;\nvoid* uwp_vk_ptrs[%d];\n\n" % (len(names), len(names)))
-    f.write("__asm__(\".text\\n\"\n")
-    for i, n in enumerate(names):
-        f.write('\t".globl %s\\n%s: jmp *uwp_vk_ptrs+%d(%%rip)\\n"\n' % (n, n, 8 * i))
-    f.write(");\n")
+    if not masm:
+        f.write("__asm__(\".text\\n\"\n")
+        for i, n in enumerate(names):
+            f.write('\t".globl %s\\n%s: jmp *uwp_vk_ptrs+%d(%%rip)\\n"\n' % (n, n, 8 * i))
+        f.write(");\n")
+if masm:
+    with open(sys.argv[1] + '.asm', 'w') as f:
+        f.write('OPTION CASEMAP:NONE\nEXTERN uwp_vk_ptrs:QWORD\n.code\n')
+        for i, n in enumerate(names):
+            f.write(f'PUBLIC {n}\n{n} PROC\n jmp QWORD PTR [uwp_vk_ptrs+{8*i}]\n{n} ENDP\n')
+        f.write('END\n')
 print(len(names), "thunks")

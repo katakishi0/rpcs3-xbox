@@ -1851,6 +1851,21 @@ namespace uwp_frontend
 		std::vector<setting_item> make_settings()
 		{
 			return {
+				{"Renderer", &g_cfg.video.renderer, {
+#ifdef HAVE_VULKAN
+					"Vulkan",
+#endif
+#ifdef HAVE_D3D12
+					"D3D12",
+#endif
+				}, "Applies when the next game starts.", {}, {}, {}, false, {}, {
+#ifdef HAVE_VULKAN
+					"Default (Vulkan / Dozen)",
+#endif
+#ifdef HAVE_D3D12
+					"D3D12 native",
+#endif
+				}, true},
 				{"Resolution scale", &g_cfg.video.resolution_scale_percent, {"50", "75", "100", "150", "200", "300"}, "Internal rendering resolution in percent of 720p."},
 				{"Frame limit", &g_cfg.video.frame_limit, {}, "Auto follows the game's refresh rate."},
 				{"VSync", &g_cfg.video.vsync, {}, {}},
@@ -1893,10 +1908,17 @@ namespace uwp_frontend
 			std::vector<std::string> values = item.values.empty() ? item.node->to_list() : item.values;
 			if (values.empty())
 				return;
-			const std::string cur = item.node->to_string();
+			const std::string cur = item.on_restart && g_in_game && !item.pending.empty()
+				? item.pending : item.node->to_string();
 			auto it = std::find(values.begin(), values.end(), cur);
 			int idx = it == values.end() ? 0 : static_cast<int>(it - values.begin()) + dir;
 			idx = (idx + static_cast<int>(values.size())) % static_cast<int>(values.size());
+			if (item.on_restart && g_in_game)
+			{
+				if (save_setting_for_next_boot(item.node, values[idx]))
+					item.pending = values[idx];
+				return;
+			}
 			if (item.node->from_string(values[idx]))
 			{
 				ui_log.notice("UI: setting '%s' = %s", item.label, values[idx]);

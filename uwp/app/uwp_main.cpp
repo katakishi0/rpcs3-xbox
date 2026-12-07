@@ -975,18 +975,23 @@ namespace
 			Emu.SetUsr("00000001");
 			Emu.Init();
 
-			// Native builds select D3D12. Keep explicit null/Vulkan switches for
-			// diagnostics and comparison with the original Dozen path.
+			// Preserve the renderer saved by Settings. Marker files are explicit
+			// diagnostic overrides; do not overwrite the user's choice each launch.
 			const bool use_null = fs::is_file(g_local_dir + "null_renderer");
-			auto backend = video_renderer::null;
+			auto backend = g_cfg.video.renderer.get();
 #ifdef HAVE_VULKAN
-			backend = video_renderer::vulkan;
-#endif
+			if (backend != video_renderer::vulkan
 #ifdef HAVE_D3D12
+				&& backend != video_renderer::d3d12
+#endif
+			) backend = video_renderer::vulkan;
+#elif defined(HAVE_D3D12)
 			backend = video_renderer::d3d12;
+#else
+			backend = video_renderer::null;
+#endif
 #ifdef HAVE_VULKAN
 			if (fs::is_file(g_local_dir + "vulkan_renderer")) backend = video_renderer::vulkan;
-#endif
 #endif
 			g_cfg.video.renderer.set(use_null ? video_renderer::null : backend);
 			sys_log.always()("UWP: renderer: %s", g_cfg.video.renderer.get());

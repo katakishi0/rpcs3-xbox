@@ -2552,10 +2552,9 @@ const bool s_exception_handler_set = []() -> bool
 		report_fatal_error("AddVectoredExceptionHandler() failed.");
 	}
 
-	if (!SetUnhandledExceptionFilter(static_cast<LPTOP_LEVEL_EXCEPTION_FILTER>(exception_filter)))
-	{
-		report_fatal_error("SetUnhandledExceptionFilter() failed.");
-	}
+	// The return value is the previous filter, not a success flag. NULL is
+	// normal when this process has not registered a filter yet (notably UWP).
+	SetUnhandledExceptionFilter(static_cast<LPTOP_LEVEL_EXCEPTION_FILTER>(exception_filter));
 
 	return true;
 }();

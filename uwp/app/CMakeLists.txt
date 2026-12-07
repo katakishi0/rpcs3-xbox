@@ -65,7 +65,7 @@ target_link_libraries(rpcs3_uwp PRIVATE
 )
 if(MSVC)
     target_link_libraries(rpcs3_uwp PRIVATE windowsapp runtimeobject)
-    target_link_options(rpcs3_uwp PRIVATE /APPCONTAINER)
+    target_link_options(rpcs3_uwp PRIVATE /APPCONTAINER "/MAP:${CMAKE_BINARY_DIR}/bin/rpcs3_uwp.map")
     set_property(TARGET rpcs3_uwp PROPERTY C_STANDARD 17)
     get_filename_component(UWP_COMPILER_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
     get_filename_component(UWP_MSVC_STORE_LIB "${UWP_COMPILER_BIN}/../../../lib/x64/store" ABSOLUTE)

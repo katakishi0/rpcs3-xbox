@@ -6,6 +6,8 @@ param(
     [Security.SecureString]$CertificatePassword = (New-Object Security.SecureString),
     [string]$CrtDirectory,
     [string]$UwpCrtPackage,
+    [Parameter(Mandatory)][string]$WinUiNuget,
+    [string]$VulkanRuntimeDirectory,
     [string]$Python = 'python'
 )
 Set-StrictMode -Version Latest
@@ -72,6 +74,15 @@ if ($UwpCrtPackage) {
     throw 'Specify the UWP CRT framework Appx with -UwpCrtPackage or an App CRT DLL directory with -CrtDirectory'
 }
 Copy-Item -LiteralPath (Join-Path $redist 'd3dcompiler_47.dll') -Destination $layout
+$vulkanEnabled = Select-String -LiteralPath (Join-Path $buildRoot 'CMakeCache.txt') -Pattern '^USE_VULKAN:BOOL=ON$' -Quiet
+if ($vulkanEnabled) {
+    if (!$VulkanRuntimeDirectory) { throw 'A Vulkan build requires -VulkanRuntimeDirectory (UWP Dozen, DXC and licenses)' }
+    foreach ($runtimeFile in @('vulkan_dzn.dll', 'dxcompiler.dll', 'dxil.dll', 'Mesa-LICENSE.rst', 'Mesa-MIT-LICENSE.txt', 'DXC-LICENSE.txt')) {
+        Copy-Item -LiteralPath (Join-Path $VulkanRuntimeDirectory $runtimeFile) -Destination $layout
+    }
+}
+Invoke-Checked $Python @((Join-Path $PSScriptRoot 'embed_winui.py'), $layout,
+    (Resolve-Path -LiteralPath $WinUiNuget).Path, (Join-Path $sdkBin.FullName 'x64\makepri.exe'))
 
 Invoke-Checked $Python @((Join-Path $PSScriptRoot 'audit_layout.py'), $layout)
 Invoke-Checked $makeAppx @('pack', '/d', $layout, '/p', $output, '/o')
