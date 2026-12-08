@@ -15,7 +15,8 @@ report = json.loads((root / 'summary.json').read_text())
 if report.get('installed_msix') is not False or not (root / 'runtime/rpcs3_uwp_gameplay.exe').is_file():
     raise RuntimeError('Not an isolated gameplay diagnostic directory')
 buttons = {'none':0, 'start':0x10, 'select':0x20, 'cross':0x1000, 'circle':0x2000,
-           'square':0x4000, 'triangle':0x8000, 'up':1, 'down':2, 'left':4, 'right':8}
+           'square':0x4000, 'triangle':0x8000, 'up':1, 'down':2, 'left':4, 'right':8,
+           'move_up':0x0040, 'move_down':0x0080, 'move_left':0x0400, 'move_right':0x0800}
 value = 0
 for part in a.buttons.split('+'):
     value |= buttons[part]

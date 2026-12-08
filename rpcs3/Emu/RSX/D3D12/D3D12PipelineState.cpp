@@ -62,6 +62,8 @@ void Shader::FinishCompile() const
 	pending_compile.reset();
 	if (FAILED(completed->hr))
 	{
+		fs::write_file(fs::get_cache_dir() + (shader_type == SHADER_TYPE::SHADER_TYPE_VERTEX ?
+			"d3d12-failed-vertex.hlsl" : "d3d12-failed-fragment.hlsl"), fs::rewrite, content);
 		rsx_log.error("D3D12 FXC worker failed: %s", completed->errors ?
 			static_cast<const char*>(completed->errors->GetBufferPointer()) : "No compiler diagnostics");
 		CHECK_HRESULT(completed->hr);
@@ -111,12 +113,13 @@ bool D3D12GSRender::resolve_sampler_state(rsx::flags32_t& invalidated_programs)
 		{
 			image->image_type = texture.get_extended_texture_dimension();
 			image->format_class = rsx::classify_format(texture.format() & ~(CELL_GCM_TEXTURE_LN | CELL_GCM_TEXTURE_UN));
-			image->format_ex = texture.format();
+			image->format_ex = texture.format_ex();
 			image->ref_address = rsx::get_address(m_ctx, texture.offset(), texture.location());
 			image->remap = texture.remap();
 			float physical[3] = {float(texture.width()), float(texture.height()), float(std::max<u16>(1, texture.depth()))};
-			auto* target = m_rtts.get_texture_from_render_target_if_applicable(image->ref_address);
-			if (!target) target = m_rtts.get_texture_from_depth_stencil_if_applicable(image->ref_address);
+			const bool direct_surface = image->image_type == rsx::texture_dimension_extended::texture_dimension_2d;
+			auto* target = direct_surface ? m_rtts.get_texture_from_render_target_if_applicable(image->ref_address) : nullptr;
+			if (!target && direct_surface) target = m_rtts.get_texture_from_depth_stencil_if_applicable(image->ref_address);
 			if (target)
 			{
 				const auto description = target->GetDesc();

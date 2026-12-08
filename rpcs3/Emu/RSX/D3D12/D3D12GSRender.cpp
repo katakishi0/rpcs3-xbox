@@ -304,7 +304,7 @@ D3D12GSRender::D3D12GSRender(rsx::context* ctx, rsx::display_output* display)
 
 D3D12GSRender::~D3D12GSRender()
 {
-    try {d3d12::finish_uwp_frames();} catch (...) {}
+    try {d3d12::finish_uwp_frames(m_device.Get(), m_command_queue.Get());} catch (...) {}
 	if (!m_device)
 	{
 		//Initialization must have failed
@@ -392,7 +392,7 @@ void D3D12GSRender::on_semaphore_acquire_wait()
 
 void D3D12GSRender::on_shutdown()
 {
-    d3d12::finish_uwp_frames();
+    d3d12::finish_uwp_frames(m_device.Get(), m_command_queue.Get());
     if (auto frame = d3d12::drain_uwp_frames(); frame && m_frame && m_frame->can_consume_frame())
         m_frame->present_frame(std::move(frame->pixels), frame->width * 4, frame->width, frame->height, true);
 	m_cpu_access_queue.close();
@@ -487,8 +487,29 @@ void D3D12GSRender::emit_draw()
 	m_timers.prepare_rtt_duration += std::chrono::duration_cast<std::chrono::microseconds>(rtt_duration_end - rtt_duration_start).count();
 
 	std::chrono::time_point<steady_clock> vertex_index_duration_start = steady_clock::now();
+	const size_t texture_count = std::get<2>(m_current_pso);
+	// A 2D attachment cannot be exposed as a 1D/3D/cube SRV. Materialize
+	// overlapping GPU writes before taking any per-draw upload/descriptor
+	// offsets: synchronous readback may retire and reset the command list.
+	const auto synchronize_non2d_alias = [&](const auto& texture)
+	{
+		if (!texture.enabled() || !texture.width() || !texture.height() ||
+			texture.get_extended_texture_dimension() == rsx::texture_dimension_extended::texture_dimension_2d) return;
+		const u32 address = rsx::get_address(m_ctx, texture.offset(), texture.location());
+		if (m_rtts.get_texture_from_render_target_if_applicable(address) ||
+			m_rtts.get_texture_from_depth_stencil_if_applicable(address))
+			synchronize_surface_memory(address, get_texture_size(texture), false);
+	};
+	for (size_t i = 0; i < texture_count; ++i)
+		if (m_ctx->program.fp_metadata.referenced_textures_mask & (1u << i))
+			synchronize_non2d_alias(m_ctx->register_state->fragment_textures[i]);
+	if (m_ctx->program.vp_metadata.referenced_textures_mask)
+		for (u32 i=0; i<4; ++i)
+			if (m_ctx->program.vp_metadata.referenced_textures_mask & (1u << i))
+				synchronize_non2d_alias(m_ctx->register_state->vertex_textures[i]);
 
 	// A draw uses one raw stream, two constant tables, 16 pixel and four vertex
+	const auto vertex_upload_start = steady_clock::now();
 	// textures. Reserve before capturing indices; never rewrite an in-flight heap.
 	get_current_resource_storage().reserve_draw_descriptors(23, 20);
 	size_t currentDescriptorIndex = get_current_resource_storage().descriptors_heap_index;
@@ -497,6 +518,8 @@ void D3D12GSRender::emit_draw()
 	bool indexed_draw;
 	std::vector<D3D12_SHADER_RESOURCE_VIEW_DESC> vertex_buffer_views;
 	std::tie(indexed_draw, vertex_count, vertex_buffer_views) = upload_and_set_vertex_index_data(get_current_resource_storage().command_list.Get());
+	const auto vertex_upload_end = steady_clock::now();
+	m_timers.vertex_upload_duration += std::chrono::duration_cast<std::chrono::microseconds>(vertex_upload_end - vertex_upload_start).count();
 	if (!vertex_count) return;
 
 	UINT vertex_buffer_count = static_cast<UINT>(vertex_buffer_views.size());
@@ -508,10 +531,10 @@ void D3D12GSRender::emit_draw()
 	m_scene_capture.begin_draw();
 	m_pending_motion_constants.reset();
     m_pending_jitter_bank={};
-	const size_t texture_count = std::get<2>(m_current_pso);
 	if (texture_count) upload_textures(get_current_resource_storage().command_list.Get(), texture_count);
 	if (m_ctx->program.vp_metadata.referenced_textures_mask)
 		upload_vertex_textures(get_current_resource_storage().command_list.Get());
+	m_timers.texture_upload_duration += std::chrono::duration_cast<std::chrono::microseconds>(steady_clock::now() - vertex_upload_end).count();
 
     capture_temporal_boundary(indexed_draw);
 
@@ -1244,6 +1267,7 @@ bool D3D12GSRender::present_frame(const rsx::display_flip_info_t& info)
 			messages->ClearStoredMessages();
 		}
 	}
+    dump_diagnostic_targets();
     finish_scene_capture(source,static_cast<u32>(display.width),static_cast<u32>(display.height));
     auto& storage = get_current_resource_storage();
     auto* commands = storage.command_list.Get();
@@ -1440,6 +1464,9 @@ bool D3D12GSRender::present_frame(const rsx::display_flip_info_t& info)
         rsx_log.notice("D3D12 CPU profile us: draws=%llu count=%llu program=%llu vertex_texture=%llu constants=%llu descriptors=%llu targets=%llu",
             m_timers.draw_calls_duration, m_timers.draw_calls_count, m_timers.program_load_duration,
             m_timers.vertex_index_duration, m_timers.constants_duration, m_timers.texture_duration, m_timers.prepare_rtt_duration);
+    if (profile_frames % 120 == 0)
+        rsx_log.notice("D3D12 upload profile: vertex_us=%llu texture_us=%llu vertex_bytes=%llu texture_bytes=%llu",
+            m_timers.vertex_upload_duration, m_timers.texture_upload_duration, m_timers.buffer_upload_size, m_timers.texture_upload_bytes);
     reset_timer();
     const auto profile_readback_start = steady_clock::now();
     if (m_frame && m_frame->can_consume_frame())
@@ -1696,6 +1723,9 @@ void D3D12GSRender::reset_timer()
 	m_timers.draw_calls_duration = 0;
 	m_timers.prepare_rtt_duration = 0;
 	m_timers.vertex_index_duration = 0;
+	m_timers.vertex_upload_duration = 0;
+	m_timers.texture_upload_duration = 0;
+	m_timers.texture_upload_bytes = 0;
 	m_timers.buffer_upload_size = 0;
 	m_timers.program_load_duration = 0;
 	m_timers.constants_duration = 0;

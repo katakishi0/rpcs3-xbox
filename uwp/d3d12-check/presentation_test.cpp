@@ -5,6 +5,8 @@
 #include <stdexcept>
 #include <mutex>
 #include <vector>
+#include <thread>
+#include <atomic>
 
 using Microsoft::WRL::ComPtr;
 
@@ -112,6 +114,18 @@ int main()
         d3d12::enqueue_uwp_frame(device.Get(),queue.Get(),last_image.Get(),[&](d3d12::cpu_frame&&){++recovered;});
         d3d12::finish_uwp_frames();
         if (recovered!=1) throw std::runtime_error("Async worker did not recover after failure");
+        // Producer TLS cleanup must not join under Windows' loader lock.
+        // The owner drains the queue after that producer exits instead.
+        std::atomic<unsigned> orphaned_frames{0};
+        std::thread producer([&]
+        {
+            d3d12::enqueue_uwp_frame(device.Get(),queue.Get(),last_image.Get(),[&](d3d12::cpu_frame&&)
+            { Sleep(20); ++orphaned_frames; });
+        });
+        producer.join();
+        d3d12::finish_uwp_frames(device.Get(),queue.Get());
+        d3d12::finish_uwp_frames(device.Get(),queue.Get());
+        if (orphaned_frames!=1) throw std::runtime_error("Queue owner failed to drain an exited producer");
         if (retained_async.size()!=4 || retained_async[0]!=191 || retained_async[3]!=255)
             throw std::runtime_error("Consumer-owned frame was overwritten by recycling");
         if (frames != 20 || pipelined != 20 || asynchronous != 40) throw std::runtime_error("Unexpected frame callback count");

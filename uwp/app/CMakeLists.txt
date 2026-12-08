@@ -118,6 +118,8 @@ add_custom_command(
 add_executable(rpcs3_uwp_importcheck WIN32
     ${CMAKE_SOURCE_DIR}/uwp/importcheck/import_check.cpp
     ${CMAKE_BINARY_DIR}/uwp_importcheck/import_table.h)
+set_property(SOURCE ${CMAKE_SOURCE_DIR}/uwp/importcheck/import_check.cpp APPEND PROPERTY OBJECT_DEPENDS
+    ${CMAKE_BINARY_DIR}/uwp_importcheck/import_table.h)
 target_include_directories(rpcs3_uwp_importcheck PRIVATE ${CMAKE_BINARY_DIR}/uwp_importcheck)
 if(MSVC)
     target_link_libraries(rpcs3_uwp_importcheck PRIVATE windowsapp runtimeobject)

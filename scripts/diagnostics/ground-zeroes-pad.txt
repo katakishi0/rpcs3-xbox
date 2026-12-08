@@ -1,0 +1,3 @@
+# Diagnostic virtual pad only. Confirm initial prompts, title, mission and Normal.
+25 start 500
+repeat 35 180 12 cross 500

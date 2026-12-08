@@ -9,6 +9,7 @@
 #include <array>
 #include <memory>
 #include <exception>
+#include <algorithm>
 
 using Microsoft::WRL::ComPtr;
 
@@ -217,7 +218,10 @@ class frame_worker
         }
     }
 public:
-    explicit frame_worker(std::function<void(cpu_frame&&)> callback) : consume(std::move(callback)), worker([this]{run();}) {}
+    ComPtr<ID3D12Device> device;
+    ComPtr<ID3D12CommandQueue> queue;
+    explicit frame_worker(ID3D12Device* d, ID3D12CommandQueue* q, std::function<void(cpu_frame&&)> callback)
+        : consume(std::move(callback)), device(d), queue(q) {worker=std::thread([this]{run();});}
     ~frame_worker() {try {finish();} catch (...) {}}
     void enqueue(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Resource* image)
     {
@@ -263,34 +267,63 @@ public:
         if (failure) std::rethrow_exception(failure);
     }
 };
-struct async_frames
+struct worker_registry
 {
-    ComPtr<ID3D12Device> device;
-    ComPtr<ID3D12CommandQueue> queue;
-    std::unique_ptr<frame_worker> worker;
+    std::mutex mutex;
+    std::vector<std::shared_ptr<frame_worker>> workers;
 };
-async_frames& async_state() {static thread_local async_frames value; return value;}
+worker_registry& registry() {static worker_registry value; return value;}
+// TLS destruction runs under the Windows loader lock. It must never join a
+// thread (even a finished thread needs that lock to complete its TLS cleanup).
+// The backend owns retirement via its queue; TLS only remembers a weak lease.
+std::weak_ptr<frame_worker>& async_state() {static thread_local std::weak_ptr<frame_worker> value; return value;}
+void retire(const std::shared_ptr<frame_worker>& worker)
+{
+    if (!worker) return;
+    auto& all=registry();
+    {std::lock_guard lock(all.mutex); std::erase(all.workers, worker);}
+    worker->finish();
+}
 }
 
 void enqueue_uwp_frame(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Resource* image,
     std::function<void(cpu_frame&&)> consume)
 {
-    auto& state = async_state();
-    if (state.worker && (state.device.Get()!=device || state.queue.Get()!=queue)) finish_uwp_frames();
-    if (!state.worker)
+    auto& lease = async_state();
+    auto worker = lease.lock();
+    if (worker && (worker->device.Get()!=device || worker->queue.Get()!=queue))
+    {lease.reset(); retire(worker); worker.reset();}
+    if (!worker)
     {
-        state.device=device; state.queue=queue;
-        state.worker=std::make_unique<frame_worker>(std::move(consume));
+        worker=std::make_shared<frame_worker>(device,queue,std::move(consume));
+        auto& all=registry();
+        {std::lock_guard lock(all.mutex); all.workers.push_back(worker);}
+        lease=worker;
     }
-    state.worker->enqueue(device,queue,image);
+    worker->enqueue(device,queue,image);
 }
 
 void finish_uwp_frames()
 {
-    auto& state = async_state();
-    auto worker=std::move(state.worker);
-    if (worker) worker->finish();
-    state.queue.Reset(); state.device.Reset();
+    auto& lease=async_state();
+    auto worker=lease.lock(); lease.reset();
+    retire(worker);
+}
+
+void finish_uwp_frames(ID3D12Device* device, ID3D12CommandQueue* queue)
+{
+    std::vector<std::shared_ptr<frame_worker>> retired;
+    auto& all=registry();
+    {
+        std::lock_guard lock(all.mutex);
+        for (auto it=all.workers.begin(); it!=all.workers.end();)
+            if ((*it)->device.Get()==device && (*it)->queue.Get()==queue)
+            {retired.push_back(std::move(*it)); it=all.workers.erase(it);}
+            else ++it;
+    }
+    std::exception_ptr failure;
+    for (auto& worker:retired) try {worker->finish();} catch (...) {if (!failure) failure=std::current_exception();}
+    if (failure) std::rethrow_exception(failure);
 }
 
 }

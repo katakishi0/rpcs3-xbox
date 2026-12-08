@@ -43,9 +43,13 @@ def summarize(root, start, end):
                 intervals_over_50ms=sum(v>50 for v in intervals),
                 intervals_within_58fps_budget_percent=round(100*sum(v<=1000/58 for v in intervals)/len(intervals),2),
                 intervals_within_60fps_budget_percent=round(100*sum(v<=1000/60 for v in intervals)/len(intervals),2))
-            result['stable_near_60'] = bool(result['mean_fps'] >= 58 and percentile(.95) <= 18.5 and
+            healthy = result['clean_exit'] and not summary.get('renderer_errors') and not summary.get('failure')
+            result['stable_near_60'] = bool(healthy and result['mean_fps'] >= 58 and percentile(.95) <= 18.5 and
                 percentile(.99) <= 25 and result['frame_stability']['one_percent_low_fps'] >= 50)
             result['stable_near_60_criteria'] = 'mean >=58 FPS; p95 <=18.5ms; p99 <=25ms; 1% low >=50 FPS. Requires independent visual gameplay review.'
+            result['stable_near_30'] = bool(healthy and result['mean_fps'] >= 29 and percentile(.95) <= 36 and
+                percentile(.99) <= 40 and result['frame_stability']['one_percent_low_fps'] >= 25)
+            result['stable_near_30_criteria'] = 'mean >=29 FPS; p95 <=36ms; p99 <=40ms; 1% low >=25 FPS. Requires independent visual gameplay review.'
 
     return result
 

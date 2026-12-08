@@ -1,6 +1,47 @@
 // Included only in the standalone diagnostic build, inside the shell namespace.
+HANDLE diagnostic_crash_file = INVALID_HANDLE_VALUE;
+LPTOP_LEVEL_EXCEPTION_FILTER diagnostic_previous_filter = nullptr;
+LONG WINAPI diagnostic_crash_filter(EXCEPTION_POINTERS* exception)
+{
+    char text[4096];
+    const auto* record = exception->ExceptionRecord;
+    const auto* context = exception->ContextRecord;
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    int size = std::snprintf(text, sizeof(text),
+        "exception=%08lx rip=%llx exe_base=%llx rva=%llx address=%llx access=%llu\nrax=%llx rcx=%llx rdx=%llx r8=%llx r9=%llx rsp=%llx\nstack:",
+        record->ExceptionCode, context->Rip, base, context->Rip-base,
+        record->NumberParameters>1 ? record->ExceptionInformation[1] : 0,
+        record->NumberParameters ? record->ExceptionInformation[0] : 0,
+        context->Rax, context->Rcx, context->Rdx, context->R8, context->R9, context->Rsp);
+    void* frames[32];
+    const auto count = RtlCaptureStackBackTrace(0, 32, frames, nullptr);
+    for (USHORT i=0; i<count && size<3500; ++i)
+        size += std::snprintf(text+size,sizeof(text)-size," %llx",reinterpret_cast<uintptr_t>(frames[i])-base);
+    size += std::snprintf(text+size,sizeof(text)-size,"\n");
+    DWORD written;
+    WriteFile(diagnostic_crash_file,text,size,&written,nullptr);
+    FlushFileBuffers(diagnostic_crash_file);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+LONG WINAPI diagnostic_unhandled_filter(EXCEPTION_POINTERS* exception)
+{
+    diagnostic_crash_filter(exception);
+    return diagnostic_previous_filter ? diagnostic_previous_filter(exception) : EXCEPTION_CONTINUE_SEARCH;
+}
+LONG WINAPI diagnostic_native_fault(EXCEPTION_POINTERS* exception)
+{
+    if (exception->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION &&
+        exception->ExceptionRecord->NumberParameters > 1 &&
+        !vm::try_get_addr(reinterpret_cast<u8*>(exception->ExceptionRecord->ExceptionInformation[1])).second)
+        diagnostic_crash_filter(exception);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
 DWORD diagnostic_gameplay_session()
 {
+    diagnostic_crash_file = CreateFileA((g_local_dir+"native-crash.txt").c_str(), GENERIC_WRITE,
+        FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+    diagnostic_previous_filter = SetUnhandledExceptionFilter(diagnostic_unhandled_filter);
+    AddVectoredExceptionHandler(1, diagnostic_native_fault);
     const auto spec = [](const char* name) { return fmt::trim(fs::file(g_local_dir + name).to_string(), " \t\r\n"); };
     const std::string firmware = spec("firmware.path");
     const std::string package = spec("game.path");
@@ -36,6 +77,8 @@ DWORD diagnostic_gameplay_session()
     if (fs::is_file(g_local_dir + "boot.path")) target = spec("boot.path");
     g_cfg.video.renderer.set(video_renderer::d3d12);
     g_cfg.video.debug_output.set(fs::is_file(g_local_dir + "gpu_debug"));
+    g_cfg.video.log_programs.set(fs::is_file(g_local_dir + "dump_shaders"));
+    if (g_cfg.video.log_programs) fs::create_path(fs::get_cache_dir()+"shaderlog/");
     g_cfg.audio.renderer.set(audio_renderer::null);
     g_cfg.net.net_active.set(np_internet_status::disabled);
     g_cfg.video.perf_overlay.enabled.set(false);
@@ -109,9 +152,19 @@ DWORD diagnostic_gameplay_session()
         return 24;
     }
     const u64 duration = std::strtoull(spec("duration").c_str(), nullptr, 10) * 1000;
+    const u64 startup_seconds = fs::is_file(g_local_dir + "startup-duration")
+        ? std::strtoull(spec("startup-duration").c_str(), nullptr, 10) : 600;
+    const u64 startup_duration = std::clamp<u64>(startup_seconds, 15, 7200) * 1000;
+    u64 next_control_poll=0;
     while ((run_start ? GetTickCount64() - run_start.load() < duration
-                      : GetTickCount64() - boot_start < 600000) && g_state != shell_state::failed)
+                      : GetTickCount64() - boot_start < startup_duration) && g_state != shell_state::failed)
     {
+        const u64 now=GetTickCount64();
+        if (now>=next_control_poll)
+        {
+            next_control_poll=now+250;
+            if (fs::is_file(g_local_dir+"stop.request")) break;
+        }
         run_main_thread_queue();
         Sleep(10);
     }

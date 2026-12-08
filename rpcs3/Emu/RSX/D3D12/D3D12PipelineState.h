@@ -140,7 +140,7 @@ struct D3D12Traits
 	{
 		u32 size;
 		D3D12FragmentDecompiler FS(RSXFP, size);
-		const std::string shader = d3d12::expand_literal_splats(FS.Decompile());
+		const std::string shader = d3d12::cast_single_argument_vectors(d3d12::expand_literal_splats(FS.Decompile()));
 		fragmentProgramData.Compile(shader, Shader::SHADER_TYPE::SHADER_TYPE_FRAGMENT);
 		// The current decompiler records literal locations in properties, not
 		// as legacy fc<offset> uniforms. Preserve its packed-array order for
@@ -168,7 +168,7 @@ struct D3D12Traits
 	void recompile_vertex_program(const RSXVertexProgram &RSXVP, vertex_program_type& vertexProgramData, size_t ID)
 	{
 		D3D12VertexProgramDecompiler VS(RSXVP);
-		std::string shaderCode = d3d12::expand_literal_splats(VS.Decompile());
+		std::string shaderCode = d3d12::cast_single_argument_vectors(d3d12::expand_literal_splats(VS.Decompile()));
 		vertexProgramData.Compile(shaderCode, Shader::SHADER_TYPE::SHADER_TYPE_VERTEX);
 		vertexProgramData.vertex_constant_ids.assign(VS.m_constant_ids.begin(), VS.m_constant_ids.end());
 		vertexProgramData.vertex_constants_indexed = VS.properties.has_indexed_constants;

@@ -329,6 +329,9 @@ namespace
 			{"up", XINPUT_GAMEPAD_DPAD_UP}, {"down", XINPUT_GAMEPAD_DPAD_DOWN}, {"left", XINPUT_GAMEPAD_DPAD_LEFT},
 			{"right", XINPUT_GAMEPAD_DPAD_RIGHT}, {"l1", XINPUT_GAMEPAD_LEFT_SHOULDER}, {"r1", XINPUT_GAMEPAD_RIGHT_SHOULDER},
 			{"l3", XINPUT_GAMEPAD_LEFT_THUMB}, {"r3", XINPUT_GAMEPAD_RIGHT_THUMB},
+#ifdef RPCS3_UWP_GAMEPLAY_TEST
+			{"move_up", 0x0040}, {"move_down", 0x0080}, {"move_left", 0x0400}, {"move_right", 0x0800},
+#endif
 		};
 		WORD result = 0;
 		std::stringstream parts(name);
@@ -449,17 +452,22 @@ DWORD WINAPI uwp_xinput_get_state(DWORD user_index, XINPUT_STATE* state)
     static std::mutex virtual_pad_mutex;
     std::lock_guard virtual_lock(virtual_pad_mutex);
 	*state = {};
-	state->Gamepad.wButtons = scripted_buttons();
+	const WORD encoded = scripted_buttons();
+	constexpr WORD move_mask = 0x0040 | 0x0080 | 0x0400 | 0x0800;
+	state->Gamepad.wButtons = encoded & ~move_mask;
 	// Isolated test directions also drive games requiring the left stick.
-	const WORD directions = state->Gamepad.wButtons;
+	const WORD directions = (encoded & move_mask)
+		? ((encoded & 0x0040 ? XINPUT_GAMEPAD_DPAD_UP : 0) | (encoded & 0x0080 ? XINPUT_GAMEPAD_DPAD_DOWN : 0) |
+		   (encoded & 0x0400 ? XINPUT_GAMEPAD_DPAD_LEFT : 0) | (encoded & 0x0800 ? XINPUT_GAMEPAD_DPAD_RIGHT : 0))
+		: state->Gamepad.wButtons;
 	state->Gamepad.sThumbLX = (directions & XINPUT_GAMEPAD_DPAD_RIGHT) ? 32767 : (directions & XINPUT_GAMEPAD_DPAD_LEFT) ? -32767 : 0;
 	state->Gamepad.sThumbLY = (directions & XINPUT_GAMEPAD_DPAD_UP) ? 32767 : (directions & XINPUT_GAMEPAD_DPAD_DOWN) ? -32767 : 0;
     // Match XInput: an unchanged controller does not generate new packets.
     static WORD previous_buttons = 0;
     static DWORD packet = 1;
-    if (state->Gamepad.wButtons != previous_buttons)
+    if (encoded != previous_buttons)
     {
-        previous_buttons = state->Gamepad.wButtons;
+        previous_buttons = encoded;
         ++packet;
     }
 	state->dwPacketNumber = packet;

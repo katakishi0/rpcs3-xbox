@@ -176,3 +176,19 @@ cache aquecido deve ser informada no relatório. `--performance-qos` aplica
 a política apenas ao processo criado pelo runner, como experimento A/B;
 na versão final o próprio D3D12 ativa e restaura sua política durante a
 emulação, portanto esse argumento não é necessário para o benchmark.
+
+Para jogos PSN que exigem uma licenca RAP fornecida pelo usuario, passe
+`-LicensePath <arquivo.rap>` ao wrapper PowerShell ou `--license <arquivo.rap>`
+ao runner Python. O arquivo deve ter 16 bytes e e copiado somente para
+`user/rpcs3/dev_hdd0/home/00000001/exdata` na execucao isolada. Os bytes da
+licenca nao sao escritos no relatorio. A ausencia da licenca e falha de
+inicializacao; nao representa desempenho do renderer.
+
+O resumo inclui `stable_near_30`: media >=29 FPS, p95 <=36 ms, p99 <=40 ms
+e 1% low >=25 FPS. A classificacao ainda exige revisao visual da gameplay;
+menus, videos e compilacao inicial ficam fora da janela medida.
+
+`-StartupSeconds` / `--startup-seconds` define o limite separado de preparacao
+LLVM (600 segundos por padrao, ate 7200). Isso nao prolonga a janela medida
+apos `Emu.IsRunning`. Para jogos grandes, use por exemplo 1800 e reaproveite
+o cache somente depois de a execucao anterior terminar.

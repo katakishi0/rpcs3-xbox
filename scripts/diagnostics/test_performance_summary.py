@@ -38,5 +38,17 @@ class PerformanceSummaryTests(unittest.TestCase):
     def test_debugger_excluded(self):
         (self.root/'summary.json').write_text(json.dumps({'debugger_attached':True}))
         with self.assertRaises(ValueError): summarize(self.root,65,115)
+    def test_thirty_fps_tail_threshold(self):
+        self.samples([[65,1,30,30],[66,1,30,30]])
+        (self.root/'user/running-start-ms').write_text('1000')
+        with (self.root/'user/frame-times.csv').open('w',newline='') as stream:
+            writer=csv.writer(stream)
+            writer.writerow(['tick_ms','frame','interval_us'])
+            for i in range(60): writer.writerow([66000+i*33,i+1,33333])
+        report=summarize(self.root,65,115)
+        self.assertTrue(report['stable_near_30'])
+        self.assertFalse(report['stable_near_60'])
+        with (self.root/'user/frame-times.csv').open('a') as stream: stream.write('69000,61,80000\n')
+        self.assertFalse(summarize(self.root,65,115)['stable_near_30'])
 
 if __name__=='__main__': unittest.main()

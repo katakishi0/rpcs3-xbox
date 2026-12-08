@@ -1,0 +1,9 @@
+# Warm profile with a Continue save. Times start at Emu.IsRunning.
+# Captures, not these timers, determine whether each phase was reached.
+25 start 500
+repeat 35 110 12 cross 500
+130 cross 700
+160 cross 700
+repeat 225 350 10 cross 300
+410 move_up 10000
+445 move_right 8000

@@ -2,14 +2,17 @@
 param(
     [Parameter(Mandatory)][string]$FirmwarePath,
     [Parameter(Mandatory)][string]$GamePackagePath,
+    [string]$LicensePath,
     [Parameter(Mandatory)][string]$RuntimePackagePath,
     [string]$BuildDirectory,
     [string]$OutputDirectory,
     [string]$InputScript,
     [string]$ReuseRun,
     [ValidateRange(15,600)][int]$Seconds = 180,
+    [ValidateRange(15,7200)][int]$StartupSeconds = 600,
     [string]$Python = 'python',
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [switch]$DumpShaders
 )
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -21,7 +24,7 @@ $arguments = @((Join-Path $PSScriptRoot 'diagnostics\gameplay.py'),
     '--package', (Resolve-Path -LiteralPath $GamePackagePath).Path,
     '--runtime', (Resolve-Path -LiteralPath $RuntimePackagePath).Path,
     '--executable', (Join-Path $buildRoot 'bin\rpcs3_uwp_gameplay.exe'),
-    '--output', [IO.Path]::GetFullPath($OutputDirectory), '--seconds', "$Seconds")
+    '--output', [IO.Path]::GetFullPath($OutputDirectory), '--seconds', "$Seconds", '--startup-seconds', "$StartupSeconds")
 if (!$SkipBuild) {
     $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
     $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -40,6 +43,8 @@ exit /b %errorlevel%
     $arguments += @('--build-command', $command)
 }
 if ($InputScript) { $arguments += @('--input-script', (Resolve-Path -LiteralPath $InputScript).Path) }
+if ($LicensePath) { $arguments += @('--license', (Resolve-Path -LiteralPath $LicensePath).Path) }
 if ($ReuseRun) { $arguments += @('--reuse-run', (Resolve-Path -LiteralPath $ReuseRun).Path) }
+if ($DumpShaders) { $arguments += '--dump-shaders' }
 & $Python @arguments
 exit $LASTEXITCODE

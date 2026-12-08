@@ -223,6 +223,10 @@ def main():
             return execute('build_components', ['cmd.exe', '/d', '/c', command], ROOT, timeout=a.build_timeout)
         build_ok = a.skip_build or case('build_components', build_components)
         for exe, marker in [('d3d12_presentation_test', 'D3D12_PRESENTATION_PASS'),
+                            ('d3d12_masked_clear_test', 'D3D12_MASKED_CLEAR_PASS'),
+                            ('d3d12_depth_alias_test', 'D3D12_DEPTH_ALIAS_PASS'),
+                            ('d3d12_texel_conversion_test', 'D3D12_TEXEL_CONVERSION_PASS'),
+                            ('d3d12_shader_constructor_test', 'D3D12_SHADER_CONSTRUCTOR_PASS'),
                             ('uwp_lazy_thunk_test', 'UWP_LAZY_THUNK_PASS'),
                             ('d3d12_guest_pages_test', 'D3D12_GUEST_PAGES_PASS'),
                             ('uwp_idle_timer_test', 'UWP_IDLE_TIMER_PASS'),

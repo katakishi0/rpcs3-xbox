@@ -26,6 +26,14 @@ void D3D12GSRender::upload_and_bind_scale_offset_matrix(size_t descriptorIndex)
 	std::memset(mapped_buffer, 0, allocation_size);
 	d3d12::shader_constants constants{};
 	m_ctx->draw_processor.fill_scale_offset_data(constants.scale_offset, true);
+	if (g_cfg.video.log_programs && m_ctx->register_state->depth_test_enabled())
+	{
+		static u32 trace=0;
+		if (trace++<64) rsx_log.notice("D3D12 transform: vp=%u fp=%u ctrl_vp=0x%x ctrl_fp=0x%x scale_z=%f offset_z=%f clip=%f,%f depth_format=%u depth_func=%u cull=%u",
+			m_current_vertex_shader->id,m_current_fragment_shader->id,m_ctx->program.vertex_program.ctrl,m_ctx->program.fragment_program.ctrl,
+			m_ctx->register_state->viewport_scale_z(),m_ctx->register_state->viewport_offset_z(),m_ctx->register_state->clip_min(),m_ctx->register_state->clip_max(),
+			u32(m_ctx->register_state->surface_depth_fmt()),u32(m_ctx->register_state->depth_func()),m_ctx->register_state->cull_face_enabled());
+	}
 	if (g_cfg.video.debug_output)
 	{
 		static u32 trace = 0;
@@ -56,7 +64,7 @@ void D3D12GSRender::upload_and_bind_scale_offset_matrix(size_t descriptorIndex)
 		const auto& texture = m_ctx->register_state->vertex_textures[unit];
 		const float logical[] = {float(texture.width()), float(texture.height()), float(std::max<u16>(1, texture.depth()))};
 		float physical[] = {logical[0], logical[1], logical[2]};
-		if (texture.enabled())
+		if (texture.enabled() && texture.get_extended_texture_dimension() == rsx::texture_dimension_extended::texture_dimension_2d)
 		{
 			const auto address = rsx::get_address(m_ctx, texture.offset(), texture.location());
 			auto* target = m_rtts.get_texture_from_render_target_if_applicable(address);
@@ -234,6 +242,7 @@ D3D12GSRender::upload_and_set_vertex_index_data(ID3D12GraphicsCommandList* comma
     const auto [persistent_bytes, volatile_bytes] = m_ctx->draw_processor.calculate_memory_requirements(layout, 0, vertex_count);
     const usz volatile_base = utils::align(persistent_bytes, 4u);
     const usz total = utils::align(volatile_base + volatile_bytes, 4u);
+	m_timers.buffer_upload_size += total;
     d3d12::reserve_buffer(m_device.Get(), m_vertex_buffer_data, total,
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, [this](ComPtr<ID3D12Resource> old) {
             get_current_resource_storage().dirty_textures.push_back(std::move(old));

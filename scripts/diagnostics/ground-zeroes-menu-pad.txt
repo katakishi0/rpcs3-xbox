@@ -1,0 +1,3 @@
+# Stop confirming before Continue can launch the saved mission.
+25 start 500
+repeat 35 110 12 cross 500
