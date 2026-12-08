@@ -35,6 +35,7 @@
 #include <deque>
 #include <unordered_set>
 #include "D3D12CpuAccess.h"
+#include "util/uwp_performance_policy.h"
 
 
 // Experimental current-RSX backend. See PORTING.md for tested capabilities,
@@ -58,6 +59,7 @@ private:
 	D3D12DLLManagement m_d3d12_lib;
 	ComPtr<ID3D12Device> m_device;
 	ComPtr<ID3D12CommandQueue> m_command_queue;
+	utils::uwp_performance_policy m_performance_policy;
 	ComPtr<struct IDXGISwapChain3> m_swap_chain;
 	u32 m_frame_index = 0;
 	ComPtr<ID3D12Resource> m_backbuffer[2];

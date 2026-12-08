@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "util/uwp_idle_wait.h"
 
 #include "Emu/System.h"
 #include "RSXFIFO.h"
@@ -815,7 +816,8 @@ namespace rsx
 	{
 		uwp_rsx_scope uwp_scope(uwp_phase_fifo_idle);
 		if (g_uwp_rsx_idle_sleep_us && get_system_time() - idle_since >= 1000)
-			thread_ctrl::wait_for(g_uwp_rsx_idle_sleep_us, false);
+			if (!utils::uwp_idle_wait(g_uwp_rsx_idle_sleep_us))
+				thread_ctrl::wait_for(g_uwp_rsx_idle_sleep_us, false);
 		else
 			std::this_thread::yield();
 	}

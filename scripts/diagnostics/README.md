@@ -151,3 +151,28 @@ são de amostras de aproximadamente um segundo, não tempos individuais de
 frame. O resumo não classifica automaticamente a fase. Para comparar, use
 os mesmos firmware, PKG, roteiro, resolução e cache inicial, e evite builds
 ou outros testes concorrentes durante a janela medida.
+
+Para estabilidade, o binário de diagnóstico registra cada publicação em
+`user/frame-times.csv`; `user/running-start-ms` permite selecionar a mesma
+janela do CSV de amostras. `summarize_performance.py` calcula p50/p95/p99,
+1% low (média do pior 1% dos intervalos), pausas acima de 33,33/50 ms e
+tempo dentro do orçamento de 60 FPS. `stable_near_60` requer média >=58 FPS,
+p95 <=18,5 ms, p99 <=25 ms e 1% low >=50 FPS. Ainda é necessária a revisão
+visual da gameplay; títulos, menus e transições não passam a ser gameplay
+por alcançarem um contador de frames alto.
+
+`limbo-stability-pad.txt` caminha para os dois lados na floresta inicial
+para evitar que uma morte ou transição do trial domine a comparação.
+A opção Python `--rsx-idle-sleep 0` é um experimento explícito com giro
+contínuo; ela não muda o padrão do aplicativo. Execuções sob CDB não são
+comparadas por FPS. O mapa do linker é copiado junto ao binário quando
+disponível, preservando a resolução de endereços de uma falha.
+
+`--warm-cache-run <execucao>` reutiliza somente `user/rpcs3/cache` dessa
+execução, validando hashes do PUP e PKG. Pode ser combinado com
+`--reuse-run <instalacao-base>` para manter os mesmos saves e estado inicial
+sem recompilar todo o caminho de gameplay a cada repetição. A condição de
+cache aquecido deve ser informada no relatório. `--performance-qos` aplica
+a política apenas ao processo criado pelo runner, como experimento A/B;
+na versão final o próprio D3D12 ativa e restaura sua política durante a
+emulação, portanto esse argumento não é necessário para o benchmark.

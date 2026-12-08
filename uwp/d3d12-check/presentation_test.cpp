@@ -3,6 +3,8 @@
 #include <winrt/base.h>
 #include <cstdio>
 #include <stdexcept>
+#include <mutex>
+#include <vector>
 
 using Microsoft::WRL::ComPtr;
 
@@ -11,7 +13,28 @@ int main()
     try
     {
         auto [device, queue] = d3d12::create_uwp_device();
-        unsigned frames = 0;
+        unsigned frames = 0, pipelined = 0, asynchronous = 0;
+        ComPtr<ID3D12Resource> last_image;
+        std::vector<std::uint8_t> retained_async;
+        std::mutex expected_mutex;
+        std::vector<std::pair<unsigned,unsigned>> expected;
+        const auto consume = [&](d3d12::cpu_frame&& frame)
+        {
+            std::pair<unsigned,unsigned> dimensions;
+            {
+                std::lock_guard lock(expected_mutex);
+                if (asynchronous>=expected.size()) throw std::runtime_error("Async frame duplicated");
+                dimensions=expected[asynchronous];
+                ++asynchronous;
+            }
+            if (frame.width!=dimensions.first || frame.height!=dimensions.second || frame.pixels.size()!=std::size_t(frame.width)*frame.height*4)
+                throw std::runtime_error("Async frame order/dimensions mismatch");
+            for (std::size_t i=0; i<frame.pixels.size(); i+=4)
+                if (frame.pixels[i]!=191 || frame.pixels[i+1]!=128 || frame.pixels[i+2]!=64 || frame.pixels[i+3]!=255)
+                    throw std::runtime_error("Async frame pixel mismatch");
+            if (asynchronous == 1) retained_async = std::move(frame.pixels);
+            Sleep(2); // Exercise bounded producer backpressure with a slow consumer.
+        };
         for (const auto dimensions : {std::pair{1u, 1u}, std::pair{17u, 3u}, std::pair{257u, 5u}, std::pair{17u, 3u}, std::pair{1u, 1u}})
         {
             const auto width = dimensions.first;
@@ -55,9 +78,44 @@ int main()
                         throw std::runtime_error("Incorrect RGBA to BGRA conversion or row padding");
                 ++frames;
             }
+            const auto verify = [&](const d3d12::cpu_frame& frame)
+            {
+                if (frame.width != width || frame.height != height || frame.pixels.size() != std::size_t(width)*height*4)
+                    throw std::runtime_error("Pipelined dimensions changed or frame order lost");
+                for (std::size_t i=0; i<frame.pixels.size(); i+=4)
+                    if (frame.pixels[i]!=191 || frame.pixels[i+1]!=128 || frame.pixels[i+2]!=64 || frame.pixels[i+3]!=255)
+                        throw std::runtime_error("Pipelined pixel data mismatch");
+                ++pipelined;
+            };
+            for (unsigned repeat=0; repeat<4; ++repeat)
+                if (auto frame=d3d12::pipeline_uwp_frame(device.Get(), repeat<2 ? queue.Get() : other_queue.Get(), image.Get())) verify(*frame);
+            if (auto frame=d3d12::drain_uwp_frames()) verify(*frame);
+            if (d3d12::drain_uwp_frames()) throw std::runtime_error("Pipeline drain duplicated a frame");
+            last_image = image;
+            for (unsigned repeat=0; repeat<8; ++repeat)
+            {
+                {std::lock_guard lock(expected_mutex); expected.emplace_back(width,height);}
+                d3d12::enqueue_uwp_frame(device.Get(), repeat<4 ? queue.Get() : other_queue.Get(), image.Get(),consume);
+            }
         }
-        if (frames != 20) throw std::runtime_error("Unexpected frame callback count");
-        std::puts("D3D12_PRESENTATION_PASS: 20 frames, grow/shrink sizes, queue changes, BGRA conversion, padded rows, queue synchronization, repeat readback");
+        d3d12::finish_uwp_frames();
+        d3d12::finish_uwp_frames();
+        bool callback_failure = false;
+        try
+        {
+            d3d12::enqueue_uwp_frame(device.Get(),queue.Get(),last_image.Get(),[](d3d12::cpu_frame&&){throw std::runtime_error("Expected callback failure");});
+            d3d12::finish_uwp_frames();
+        }
+        catch (const std::runtime_error&) {callback_failure=true;}
+        if (!callback_failure) throw std::runtime_error("Async callback failure was lost");
+        unsigned recovered = 0;
+        d3d12::enqueue_uwp_frame(device.Get(),queue.Get(),last_image.Get(),[&](d3d12::cpu_frame&&){++recovered;});
+        d3d12::finish_uwp_frames();
+        if (recovered!=1) throw std::runtime_error("Async worker did not recover after failure");
+        if (retained_async.size()!=4 || retained_async[0]!=191 || retained_async[3]!=255)
+            throw std::runtime_error("Consumer-owned frame was overwritten by recycling");
+        if (frames != 20 || pipelined != 20 || asynchronous != 40) throw std::runtime_error("Unexpected frame callback count");
+        std::puts("D3D12_PRESENTATION_PASS: 20 synchronous + 20 pipelined + 40 async frames, FIFO order, slow consumer, error propagation/recovery, grow/shrink sizes, queue changes, BGRA conversion, padded rows, queue synchronization, repeat readback");
         return 0;
     }
     catch (const winrt::hresult_error& e)

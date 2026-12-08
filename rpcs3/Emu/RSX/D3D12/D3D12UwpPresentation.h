@@ -6,6 +6,8 @@
 
 #include <cstdint>
 #include <vector>
+#include <optional>
+#include <functional>
 
 namespace d3d12
 {
@@ -16,4 +18,11 @@ struct cpu_frame
     std::uint32_t width, height;
 };
 cpu_frame readback_uwp_frame(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Resource* image);
+// A bounded one-frame pipeline: no drops; return the previous completed copy.
+std::optional<cpu_frame> pipeline_uwp_frame(ID3D12Device*, ID3D12CommandQueue*, ID3D12Resource*);
+std::optional<cpu_frame> drain_uwp_frames();
+// Three fence-owned slots, FIFO delivery, bounded producer backpressure.
+void enqueue_uwp_frame(ID3D12Device*, ID3D12CommandQueue*, ID3D12Resource*, std::function<void(cpu_frame&&)>);
+void finish_uwp_frames();
+
 }

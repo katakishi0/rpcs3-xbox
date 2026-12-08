@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "util/uwp_idle_wait.h"
 #include "nv406e.h"
 #include "nv47_sync.hpp"
 
@@ -125,7 +126,8 @@ namespace rsx
 				// Portal 2; Wolverine's menu showed RSX 98% busy while idle 91%. LocalState/rsx_idle_sleep.
 				if (g_uwp_rsx_idle_sleep_us && get_system_time() - start >= 1000)
 				{
-					thread_ctrl::wait_for(g_uwp_rsx_idle_sleep_us, false);
+					if (!utils::uwp_idle_wait(g_uwp_rsx_idle_sleep_us))
+						thread_ctrl::wait_for(g_uwp_rsx_idle_sleep_us, false);
 					continue;
 				}
 #endif

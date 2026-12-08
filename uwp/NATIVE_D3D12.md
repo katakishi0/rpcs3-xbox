@@ -296,3 +296,92 @@ A revisão visual, hashes e métricas ficam em
 `build-native-d3d12/limbo-performance/reviewed-performance.json`.
 O MSIX assinado 0.1.35.23-Performance passou conteúdo, assinatura, imports,
 inicialização e testes isolados; não foi instalado.
+
+## Estabilidade e tentativa de 60 FPS — 2026-12-07
+
+As esperas por semáforos deixam de submeter command lists vazias. O estado
+de trabalho pendente é marcado em draws, clears e restaurações de targets,
+e consumido por submissão/reset; segmentos temporais pendentes continuam
+sendo submetidos. Buffers UPLOAD mantêm o mapeamento até o fim de sua
+geração; a retenção por fence permanece obrigatória no crescimento.
+`d3d12_streaming_upload_test` verifica cópias GPU das gerações antiga e
+nova e a reutilização do mapeamento.
+
+A apresentação CPU passa a usar duas posições de readback: publica a
+cópia anterior e grava a seguinte sem esperar pela conclusão desta última.
+A fila mantém a ordem, não descarta frames e tem um frame adicional de
+latência. Fonte, staging, allocator e fence permanecem vivos até a cópia
+terminar. Mudanças de dispositivo/fila retiram primeiro o produtor anterior;
+o desligamento drena a última cópia. O teste de apresentação verifica 20
+frames síncronos e 20 em pipeline, dados BGRA, padding, tamanhos crescentes
+e decrescentes, troca de fila e ausência de duplicação no drain.
+
+O backoff do FIFO/sema UWP tenta um timer de alta resolução por thread,
+com fallback para a espera existente. Não altera a resolução global de
+timers. API e flag estão documentadas pela Microsoft:
+https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createwaitabletimerexw
+O teste de timer mede a espera sem impor um teto sensível à carga do PC.
+
+Uma falha intermediária foi localizada em `resolve_sampler_state`: objetos
+antigos tinham zero dependências no Ninja e usavam layout antigo do
+backend. Todas as unidades nativas e a factory foram reconstruídas, com
+dependência explícita da correção de prefixo de includes do MSVC. Após a
+migração, PipelineState registrou 155 headers e a factory 254. As execuções
+anteriores a essa reconstrução são excluídas da validação de estabilidade.
+Os artefatos de falha foram preservados em `build-native-d3d12/limbo-60fps`.
+
+### Caminho final de publicação assíncrona (0.1.35.26)
+
+O modo final substitui a coleta da cópia anterior na thread RSX por um
+worker com três posições próprias. Só a thread produtora grava e submete
+comandos D3D12; o worker espera os fences, mapeia staging, converte BGRA e
+publica os pixels. Uma posição só fica livre após GPU e consumidor
+terminarem. A fila é FIFO e aplica backpressure quando cheia, preservando
+a contagem e a ordem. Na parada, todas as cópias são retiradas antes de
+liberar fonte, staging, allocator, fila e callback. Falhas do consumidor
+voltam ao produtor; testes cobrem falha e criação de um novo worker.
+
+O callback UWP troca a propriedade dos vetores sob `g_frame_mutex`. O
+worker pode reutilizar o vetor devolvido, enquanto um consumidor que move
+e retém o vetor mantém propriedade exclusiva. O teste verifica também
+que um buffer retido não é sobrescrito. A UI já guarda seu próprio vetor
+antes de liberar o mutex. O caminho não depende do identificador do jogo
+e não reduz resolução nem remove draws. Os testes de apresentação cobrem
+20 frames síncronos, 20 em pipeline, 40 assíncronos, fila/ordem/tamanhos,
+consumidor lento, erro e recuperação.
+
+A política de desempenho do processo é ativada pelo D3D12 durante a
+emulação e restaura o estado salvo ao parar. Ela solicita HighQoS e que
+os pedidos de resolução de timer do próprio processo sejam respeitados.
+Não muda a prioridade nem a política global de energia; APIs/flags não
+suportadas usam o fallback. O limitador UWP usa espera de alta resolução
+com cauda curta de precisão, mantendo Clock scale e VBlank originais.
+Referência da API de QoS:
+https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-setprocessinformation
+
+Os ganhos do backend são separados dos ajustes do harness: o controle
+virtual passou a consultar o arquivo ao menos a cada 16 ms e a incrementar
+o packet number somente quando muda de estado, conforme XInput. Capturas
+reutilizam capacidade de memória e a gravação dos intervalos usa buffer.
+Isso remove sobrecarga artificial do teste e não faz parte do binário
+normal de controle físico. `--warm-cache-run` copia somente os caches de
+compilação de uma execução compatível; jogo, firmware e saves continuam
+vindo da referência inicial. A origem é registrada no JSON.
+
+### Resultado final reproduzido: 60 FPS de media, estabilidade ainda parcial
+
+Duas execucoes finais com o mesmo binario 0.1.35.26, cache de compilacao
+preaquecido e resolucao 1280x720 atingiram 59,833 e 59,404 FPS de media
+no intervalo de gameplay de 65 a 140 segundos. Capturas desse intervalo
+foram revisadas e mostram o personagem na floresta. O p99 foi 18,921 e
+21,385 ms; o 1% low foi 46,540 e 33,514 FPS. Nenhuma execucao apresentou
+intervalos acima de 50 ms. O criterio estrito de estabilidade nao passou.
+Nao se deve apresentar estes resultados como 60 FPS totalmente estaveis.
+
+Relatorio: `build-native-d3d12/limbo-60fps-final26/reviewed-performance.json`.
+Validacao do pacote assinado e dos componentes:
+`build-native-d3d12/diagnostics/20261207-212738-cc475e34/summary.json`.
+O teste executa o core completo no Windows em desktop privado, com entrada
+virtual temporizada. Nao instala MSIX ou certificado e nao valida gameplay
+na ativacao UWP/XAML nem no hardware Xbox. As otimizacoes sao genericas;
+nao foram adicionadas regras por identificador do Limbo.

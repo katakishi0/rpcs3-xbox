@@ -1,0 +1,11 @@
+# Walk back and forth near the initial forest; avoid trial/death transitions.
+25 start 1800
+45 cross 1200
+60 right 8000
+75 left 8000
+90 right 8000
+105 left 8000
+120 cross+right 500
+125 right 8000
+140 left 8000
+155 right 8000

@@ -304,6 +304,7 @@ D3D12GSRender::D3D12GSRender(rsx::context* ctx, rsx::display_output* display)
 
 D3D12GSRender::~D3D12GSRender()
 {
+    try {d3d12::finish_uwp_frames();} catch (...) {}
 	if (!m_device)
 	{
 		//Initialization must have failed
@@ -334,6 +335,8 @@ D3D12GSRender::~D3D12GSRender()
 
 void D3D12GSRender::on_init()
 {
+    const bool qos = m_performance_policy.enable();
+    rsx_log.notice("D3D12 process performance policy: high_qos=%u honor_timer_resolution=%u", qos, m_performance_policy.honors_timer_resolution());
     const char* capture = std::getenv("RPCS3_D3D12_SCENE_CAPTURE");
     const char* object_motion = std::getenv("RPCS3_D3D12_OBJECT_MOTION");
     const char* split_capture=std::getenv("RPCS3_D3D12_TAA_CAPTURE");
@@ -374,6 +377,14 @@ void D3D12GSRender::on_semaphore_acquire_wait()
 {
 	process_surface_requests();
 	auto& storage = get_current_resource_storage();
+    // Polling a guest semaphore must not create empty GPU submissions.
+    // Draws/clears mark the list, and execute/reset consume that mark.
+    if (!storage.pending_gpu_work && !storage.segments.pending())
+    {
+        static u64 empty_waits = 0;
+        if (++empty_waits % 4096 == 1) rsx_log.notice("D3D12 avoided empty semaphore submissions: %llu", empty_waits);
+        return;
+    }
 	CHECK_HRESULT(storage.command_list->Close());
 	storage.execute(m_command_queue.Get());
 	storage.set_new_command_list();
@@ -381,9 +392,13 @@ void D3D12GSRender::on_semaphore_acquire_wait()
 
 void D3D12GSRender::on_shutdown()
 {
+    d3d12::finish_uwp_frames();
+    if (auto frame = d3d12::drain_uwp_frames(); frame && m_frame && m_frame->can_consume_frame())
+        m_frame->present_frame(std::move(frame->pixels), frame->width * 4, frame->width, frame->height, true);
 	m_cpu_access_queue.close();
 	m_guest_pages.clear();
 	d3d12::presentation().clear_frame();
+    m_performance_policy.reset();
 }
 
 bool D3D12GSRender::on_local_task(rsx::FIFO::state)
@@ -448,6 +463,7 @@ void D3D12GSRender::emit_draw()
 	// Recorded objects own pending GPU uses independently of cache membership.
 	m_texture_cache.trim_to_budget();
 	reclaim_batch_capacity();
+    get_current_resource_storage().pending_gpu_work = true;
 	std::chrono::time_point<steady_clock> start_duration = steady_clock::now();
 	prepare_render_targets(get_current_resource_storage().command_list.Get());
 	if (!m_ctx->graphics_state.test(rsx::pipeline_state::rtt_config_valid)) return;
@@ -713,6 +729,7 @@ void D3D12GSRender::emit_draw()
         }
     }
 
+	get_current_resource_storage().pending_gpu_work = true;
 	if (indexed_draw)
 	{
 		watch_bound_surfaces();
@@ -1427,8 +1444,10 @@ bool D3D12GSRender::present_frame(const rsx::display_flip_info_t& info)
     const auto profile_readback_start = steady_clock::now();
     if (m_frame && m_frame->can_consume_frame())
     {
-        auto frame = d3d12::readback_uwp_frame(m_device.Get(), m_command_queue.Get(), output.Get());
-        m_frame->present_frame(std::move(frame.pixels), frame.width * 4, frame.width, frame.height, true);
+        d3d12::enqueue_uwp_frame(m_device.Get(), m_command_queue.Get(), output.Get(), [host=m_frame](d3d12::cpu_frame&& frame)
+        {
+            if (host->can_consume_frame()) host->present_frame(std::move(frame.pixels), frame.width*4, frame.width, frame.height, true);
+        });
     }
     if (profile_frames % 120 == 0) rsx_log.notice("D3D12 readback CPU us: %lld", std::chrono::duration_cast<std::chrono::microseconds>(steady_clock::now()-profile_readback_start).count());
     return true;

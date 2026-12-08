@@ -173,6 +173,7 @@ void resource_storage::reset()
 void resource_storage::set_new_command_list()
 {
 	CHECK_HRESULT(command_list->Reset(command_allocator.Get(), nullptr));
+	pending_gpu_work = false;
 
 	ID3D12DescriptorHeap *descriptors[] =
 	{
@@ -199,6 +200,7 @@ void resource_storage::note_submission()
 void resource_storage::execute(ID3D12CommandQueue* queue,const d3d12::command_segment* insertion,const d3d12::command_replacement* replacement)
 {
     if(segments.submit(queue,command_list.Get(),insertion,replacement))note_submission();
+    pending_gpu_work = false;
 }
 void resource_storage::execute_pending(ID3D12CommandQueue* queue)
 {

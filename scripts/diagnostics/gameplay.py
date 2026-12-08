@@ -31,9 +31,12 @@ def main():
     p.add_argument('--seconds', type=int, default=180)
     p.add_argument('--input-script', type=Path)
     p.add_argument('--reuse-run', type=Path)
+    p.add_argument('--warm-cache-run', type=Path)
     p.add_argument('--debugger', type=Path)
     p.add_argument('--build-command', type=Path)
     p.add_argument('--gpu-debug', action='store_true')
+    p.add_argument('--performance-qos', action='store_true')
+    p.add_argument('--rsx-idle-sleep', type=int, choices=range(0,2001), metavar='0..2000')
     p.add_argument('--boot', type=Path)
     a = p.parse_args()
     root = a.output.resolve() / (datetime.datetime.now().strftime('%Y%m%d-%H%M%S-') + uuid.uuid4().hex[:8])
@@ -54,7 +57,15 @@ def main():
             raise RuntimeError('Reuse source must have the same firmware and PKG')
         shutil.copytree(a.reuse_run / 'user/rpcs3', user / 'rpcs3', ignore=shutil.ignore_patterns('RPCS3*.log*'))
         shutil.copy2(a.reuse_run / 'user/firmware.ready', user / 'firmware.ready')
+    if a.warm_cache_run:
+        warmed = json.loads((a.warm_cache_run / 'summary.json').read_text())
+        if warmed['firmware']['sha256'] != digest(a.firmware) or warmed['game']['sha256'] != digest(a.package):
+            raise RuntimeError('Warm cache source must match firmware and PKG')
+        shutil.copytree(a.warm_cache_run / 'user/rpcs3/cache', user / 'rpcs3/cache', dirs_exist_ok=True)
     shutil.copy2(a.executable, runtime / 'rpcs3_uwp_gameplay.exe')
+    linker_map = a.executable.with_suffix('.map')
+    if linker_map.is_file():
+        shutil.copy2(linker_map, runtime / 'rpcs3_uwp_gameplay.map')
     if a.runtime.is_file():
         with zipfile.ZipFile(a.runtime) as archive:
             for name in archive.namelist():
@@ -84,6 +95,8 @@ def main():
         '60 start 150\n65 cross 150\n75 cross 150\n'
         '90 right 12000\n105 cross+right 300\n110 right 15000\n')
     (user / 'autopress').write_text(script)
+    if a.rsx_idle_sleep is not None:
+        (user / 'rsx_idle_sleep').write_text(str(a.rsx_idle_sleep))
     if a.gpu_debug:
         (user / 'gpu_debug').write_text('1')
     if a.boot:
@@ -94,8 +107,9 @@ def main():
                   game=dict(path=str(a.package.resolve()), sha256=digest(a.package)),
                   executable_sha256=digest(runtime / 'rpcs3_uwp_gameplay.exe'),
                   runtime_dlls={f.name:digest(f) for f in runtime.glob('*.dll')},
-                  requested_seconds=a.seconds, phase_classification='UNVERIFIED',
+                  requested_seconds=a.seconds, rsx_idle_sleep_us=a.rsx_idle_sleep, phase_classification='UNVERIFIED',
                   reused_from=str(a.reuse_run.resolve()) if a.reuse_run else None,
+                  warm_cache_from=str(a.warm_cache_run.resolve()) if a.warm_cache_run else None,
                   scope='Standalone Windows core with offscreen readback; not installed UWP or Xbox')
     (root / 'summary.json').write_text(json.dumps(report, indent=2))
     print('GAMEPLAY_OUTPUT=' + str(root), flush=True)
@@ -110,7 +124,7 @@ def main():
             debug_script = root / 'crash.cdb'
             debug_script.write_text('sxd av\ng\n.echo DIAGNOSTIC_EXCEPTION\n.exr -1\n.ecxr\n~* k\nlm\nq\n')
             command = [a.debugger, '-cf', debug_script, *command]
-        process = run(command, runtime, root / 'process.log', a.seconds + 600)
+        process = run(command, runtime, root / 'process.log', a.seconds + 600, performance_qos=a.performance_qos)
     finally:
         if old is None:
             os.environ.pop('RPCS3_XBOX_TEST_ROOT', None)
@@ -121,7 +135,14 @@ def main():
     report['title'] = (user / 'title.txt').read_text() if (user / 'title.txt').exists() else None
     report['failure'] = (user / 'failure.txt').read_text() if (user / 'failure.txt').exists() else None
     log = user / 'rpcs3/RPCS3.log'
-    text = log.read_text(encoding='utf-8-sig', errors='replace') if log.exists() else ''
+    try:
+        text = log.read_text(encoding='utf-8-sig', errors='replace') if log.exists() else ''
+    except PermissionError:
+        # A debugger exit can precede completion of job-tree termination.
+        # Preserve the debugger evidence and still emit the failure report.
+        text = ''
+        report['log_read_error'] = 'Log still locked after process termination'
+
     report['renderer_errors'] = [line for line in text.splitlines() if 'FXC worker failed' in line or 'Thread terminated due to fatal error' in line]
     report['debugger_attached'] = bool(a.debugger)
     report['captures'] = [str(f.relative_to(root)) for f in sorted((user / 'frames').glob('*.png'))]

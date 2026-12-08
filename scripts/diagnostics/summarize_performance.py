@@ -10,20 +10,45 @@ def summarize(root, start, end):
     summary = json.loads((root / 'summary.json').read_text())
     if summary.get('debugger_attached'):
         raise ValueError('Debugger runs are excluded from performance comparisons')
-    rows = list(csv.DictReader((root / 'user/samples.csv').open()))
+    with (root / 'user/samples.csv').open() as stream:
+        rows = list(csv.DictReader(stream))
     selected = [r for r in rows if start <= float(r['running_seconds']) <= end]
     if not selected:
         raise ValueError('No samples in selected running-time interval')
     seconds = sum(float(r['interval_seconds']) for r in selected)
     frames = sum(int(r['delta_frames']) for r in selected)
     fps = [float(r['fps']) for r in selected]
-    return dict(run=str(root.resolve()), interval_running_seconds=[start,end],
+    result = dict(run=str(root.resolve()), interval_running_seconds=[start,end],
         phase='USER_REVIEW_REQUIRED', samples=len(selected), sampled_seconds=round(seconds,3),
         frames=frames, mean_fps=round(frames/seconds,3), median_sample_fps=statistics.median(fps),
         min_sample_fps=min(fps), max_sample_fps=max(fps),
+        time_at_least_58_fps_percent=round(100*sum(float(r['interval_seconds']) for r in selected if float(r['fps'])>=58)/seconds,2),
         time_at_least_29_fps_percent=round(100*sum(float(r['interval_seconds']) for r in selected if float(r['fps'])>=29)/seconds,2),
         clean_exit=summary.get('process',{}).get('exit_code')==0,
         scope=summary.get('scope'), executable_sha256=summary.get('executable_sha256'))
+    timing_file = root / 'user/frame-times.csv'
+    start_file = root / 'user/running-start-ms'
+    if timing_file.exists() and start_file.exists():
+        start_tick = int(start_file.read_text())
+        with timing_file.open() as stream:
+            intervals = sorted(float(r['interval_us'])/1000 for r in csv.DictReader(stream)
+                if start <= (int(r['tick_ms'])-start_tick)/1000 <= end and float(r['interval_us']) > 0)
+        if intervals:
+            percentile = lambda p: intervals[min(len(intervals)-1, int((len(intervals)-1)*p))]
+            worst = intervals[-max(1, (len(intervals)+99)//100):]
+            result['frame_stability'] = dict(frames=len(intervals), p50_ms=round(percentile(.5),3),
+                p95_ms=round(percentile(.95),3), p99_ms=round(percentile(.99),3),
+                max_ms=round(max(intervals),3), one_percent_low_fps=round(1000/statistics.mean(worst),3),
+                intervals_over_33ms=sum(v>1000/30 for v in intervals),
+                intervals_over_50ms=sum(v>50 for v in intervals),
+                intervals_within_58fps_budget_percent=round(100*sum(v<=1000/58 for v in intervals)/len(intervals),2),
+                intervals_within_60fps_budget_percent=round(100*sum(v<=1000/60 for v in intervals)/len(intervals),2))
+            result['stable_near_60'] = bool(result['mean_fps'] >= 58 and percentile(.95) <= 18.5 and
+                percentile(.99) <= 25 and result['frame_stability']['one_percent_low_fps'] >= 50)
+            result['stable_near_60_criteria'] = 'mean >=58 FPS; p95 <=18.5ms; p99 <=25ms; 1% low >=50 FPS. Requires independent visual gameplay review.'
+
+    return result
+
 
 if __name__ == '__main__':
     p=argparse.ArgumentParser(description=__doc__)

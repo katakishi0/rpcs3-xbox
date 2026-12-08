@@ -75,7 +75,7 @@ def checked(value):
     return value
 
 
-def run(argv, cwd, log, timeout):
+def run(argv, cwd, log, timeout, performance_qos=False):
     """Run one owned process tree; close-job kills descendants, including on errors."""
     desktop_name = 'RPCS3Test_' + uuid.uuid4().hex
     desktop = checked(U.CreateDesktopW(desktop_name, None, None, 0, 0x01FF, None))
@@ -106,6 +106,23 @@ def run(argv, cwd, log, timeout):
                                  None, str(Path(cwd).resolve()), C.byref(startup), C.byref(info)))
         process, thread = info.process, info.thread
         checked(K.AssignProcessToJobObject(job, process))
+        qos = None
+        if performance_qos:
+            class PowerState(C.Structure):
+                _fields_ = [('version',W.ULONG),('control',W.ULONG),('state',W.ULONG)]
+            # Explicit HighQoS and honor this process's timer-resolution requests.
+            # These are process-local power policies, never a priority boost.
+            state = PowerState(1,0x1|0x4,0)
+            try:
+                api = K.SetProcessInformation
+                api.argtypes = [W.HANDLE,C.c_int,W.LPVOID,W.DWORD]
+                api.restype = W.BOOL
+                ok = bool(api(process,4,C.byref(state),C.sizeof(state)))
+                qos = dict(applied=ok,control_mask=state.control,state_mask=state.state,
+                           error=0 if ok else C.get_last_error())
+            except AttributeError:
+                qos = dict(applied=False,error='SetProcessInformation unavailable')
+
         if K.ResumeThread(thread) == 0xFFFFFFFF:
             raise C.WinError(C.get_last_error())
         wait = K.WaitForSingleObject(process, int(timeout * 1000))
@@ -119,7 +136,7 @@ def run(argv, cwd, log, timeout):
         checked(K.GetExitCodeProcess(process, C.byref(code)))
         return dict(exit_code=code.value, timed_out=timed_out, pid=info.pid,
                     seconds=round(time.monotonic() - started, 3), log=str(Path(log).resolve()),
-                    private_desktop=desktop_name, job_tree_isolated=True)
+                    private_desktop=desktop_name, job_tree_isolated=True, performance_qos=qos)
     finally:
         # Also covers a failure assigning the suspended process to the job.
         if process:

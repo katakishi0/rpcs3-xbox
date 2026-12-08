@@ -346,11 +346,18 @@ namespace
 	{
 		WORD live = 0;
 #ifdef RPCS3_UWP_GAMEPLAY_TEST
-		if (const char* root = std::getenv("RPCS3_XBOX_TEST_ROOT"))
-		{
-			if (fs::file input{std::string(root) + "/controller.buttons"})
-				live = static_cast<WORD>(std::strtoul(input.to_string().c_str(), nullptr, 0));
-		}
+        static u64 last_live_poll = 0;
+        static WORD cached_live = 0;
+        const u64 poll_time = GetTickCount64();
+        if (poll_time - last_live_poll >= 16)
+        {
+            cached_live = 0;
+            if (const char* root = std::getenv("RPCS3_XBOX_TEST_ROOT"))
+                if (fs::file input{std::string(root) + "/controller.buttons"})
+                    cached_live = static_cast<WORD>(std::strtoul(input.to_string().c_str(), nullptr, 0));
+            last_live_poll = poll_time;
+        }
+        live = cached_live;
 #endif
 		if (s_script.presses.empty())
 			return live;
@@ -439,13 +446,23 @@ DWORD WINAPI uwp_xinput_get_state(DWORD user_index, XINPUT_STATE* state)
 {
 #ifdef RPCS3_UWP_GAMEPLAY_TEST
 	if (user_index != 0 || !state) return ERROR_DEVICE_NOT_CONNECTED;
+    static std::mutex virtual_pad_mutex;
+    std::lock_guard virtual_lock(virtual_pad_mutex);
 	*state = {};
 	state->Gamepad.wButtons = scripted_buttons();
 	// Isolated test directions also drive games requiring the left stick.
 	const WORD directions = state->Gamepad.wButtons;
 	state->Gamepad.sThumbLX = (directions & XINPUT_GAMEPAD_DPAD_RIGHT) ? 32767 : (directions & XINPUT_GAMEPAD_DPAD_LEFT) ? -32767 : 0;
 	state->Gamepad.sThumbLY = (directions & XINPUT_GAMEPAD_DPAD_UP) ? 32767 : (directions & XINPUT_GAMEPAD_DPAD_DOWN) ? -32767 : 0;
-	state->dwPacketNumber = ++s_script.packet;
+    // Match XInput: an unchanged controller does not generate new packets.
+    static WORD previous_buttons = 0;
+    static DWORD packet = 1;
+    if (state->Gamepad.wButtons != previous_buttons)
+    {
+        previous_buttons = state->Gamepad.wButtons;
+        ++packet;
+    }
+	state->dwPacketNumber = packet;
 	return ERROR_SUCCESS;
 #endif
 	gamepads& pads = get_gamepads();

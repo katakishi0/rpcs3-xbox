@@ -224,7 +224,10 @@ def main():
         build_ok = a.skip_build or case('build_components', build_components)
         for exe, marker in [('d3d12_presentation_test', 'D3D12_PRESENTATION_PASS'),
                             ('uwp_lazy_thunk_test', 'UWP_LAZY_THUNK_PASS'),
-                            ('d3d12_guest_pages_test', 'D3D12_GUEST_PAGES_PASS')]:
+                            ('d3d12_guest_pages_test', 'D3D12_GUEST_PAGES_PASS'),
+                            ('uwp_idle_timer_test', 'UWP_IDLE_TIMER_PASS'),
+                            ('d3d12_streaming_upload_test', 'D3D12_STREAMING_UPLOAD_PASS'),
+                            ('uwp_performance_policy_test', 'UWP_PERFORMANCE_POLICY_PASS')]:
             def component(exe=exe, marker=marker):
                 require(build_ok, 'Component build failed')
                 binary = a.components.resolve() / (exe + '.exe')

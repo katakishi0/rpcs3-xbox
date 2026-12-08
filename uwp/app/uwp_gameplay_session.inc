@@ -52,13 +52,18 @@ DWORD diagnostic_gameplay_session()
         std::fputs("boot_seconds,running_seconds,frames,delta_frames,interval_seconds,fps,width,height,cpu_seconds,working_set_bytes,private_bytes,state\n", csv);
         fs::create_path(g_local_dir + "frames/");
         u64 previous_time = boot_start, previous_frames = 0, next_capture = boot_start;
+        std::vector<u8> pixels;
         while (sampling)
         {
             const u64 now = GetTickCount64();
-            if (Emu.IsRunning() && !run_start) run_start = now;
+            if (Emu.IsRunning() && !run_start)
+            {
+                run_start = now;
+                fs::write_file(g_local_dir + "running-start-ms", fs::rewrite, std::to_string(now));
+            }
             u64 frames;
             u32 width, height;
-            std::vector<u8> pixels;
+            pixels.clear(); // Retain capture capacity outside the frame mutex.
             {
                 std::lock_guard lock(g_frame_mutex);
                 frames = g_frame_serial;
@@ -99,7 +104,8 @@ DWORD diagnostic_gameplay_session()
         sampling = false;
         sampler.join();
         fs::write_file(g_local_dir + "failure.txt", fs::rewrite, fmt::format("BootGame: %s", result));
-        logs::listener::sync_all();
+        std::fflush(nullptr);
+    logs::listener::sync_all();
         return 24;
     }
     const u64 duration = std::strtoull(spec("duration").c_str(), nullptr, 10) * 1000;
@@ -111,6 +117,7 @@ DWORD diagnostic_gameplay_session()
     }
     sampling = false;
     sampler.join();
+    std::fflush(nullptr);
     logs::listener::sync_all();
     const bool failed = g_state == shell_state::failed;
     fs::write_file(g_local_dir + "session.done", fs::rewrite, std::string_view(failed ? "FAILED" : "COMPLETED"));

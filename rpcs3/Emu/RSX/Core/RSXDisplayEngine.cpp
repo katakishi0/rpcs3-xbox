@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "util/uwp_idle_wait.h"
 #include "RSXDisplayEngine.h"
 #include "RSXDisplayOutput.h"
 #include "RSXPowerMgmt.h"
@@ -164,7 +165,14 @@ namespace rsx
 #ifdef RPCS3_UWP
 					uwp_rsx_scope uwp_scope(uwp_phase_frame_limit);
 #endif
-					lv2_obj::wait_timeout(delay_us, nullptr, false);
+#ifdef RPCS3_UWP
+                    if (!utils::uwp_frame_wait(delay_us))
+                    {
+                        lv2_obj::wait_timeout(delay_us, nullptr, false);
+                    }
+#else
+                    lv2_obj::wait_timeout(delay_us, nullptr, false);
+#endif
 					m_pump->performance_counters.idle_time += delay_us;
 				}
 			}

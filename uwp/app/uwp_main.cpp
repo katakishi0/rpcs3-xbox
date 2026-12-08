@@ -179,10 +179,35 @@ namespace
 		{
 			ensure(is_bgra && pitch == width * 4 && data.size() == usz(pitch) * height);
 			std::lock_guard lock(g_frame_mutex);
-			g_frame_pixels = std::move(data);
+            // Return the previous owned buffer to the producer for reuse.
+            // The UI takes its own vector under this same mutex.
+            g_frame_pixels.swap(data);
 			g_frame_width = width;
 			g_frame_height = height;
 			++g_frame_serial;
+#ifdef RPCS3_UWP_GAMEPLAY_TEST
+            static thread_local FILE* frame_times = []() -> FILE*
+            {
+                const char* root = std::getenv("RPCS3_XBOX_TEST_ROOT");
+                if (!root) return nullptr;
+                auto* file = std::fopen((std::string(root) + "/frame-times.csv").c_str(), "w");
+                if (file)
+                {
+                    std::setvbuf(file, nullptr, _IOFBF, 1024 * 1024);
+                    std::fputs("tick_ms,frame,interval_us\n", file);
+                }
+                return file;
+            }();
+            static thread_local auto last_present = std::chrono::steady_clock::now();
+            const auto now = std::chrono::steady_clock::now();
+            if (frame_times)
+            {
+                std::fprintf(frame_times, "%llu,%llu,%lld\n", GetTickCount64(), g_frame_serial,
+                    std::chrono::duration_cast<std::chrono::microseconds>(now-last_present).count());
+                if (g_frame_serial % 600 == 0) std::fflush(frame_times);
+            }
+            last_present = now;
+#endif
 		}
 		void take_screenshot(std::vector<u8>&& data, u32 width, u32 height, bool is_bgra) override
 		{

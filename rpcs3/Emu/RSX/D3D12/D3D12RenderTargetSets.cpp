@@ -122,6 +122,7 @@ void D3D12GSRender::clear_surface(u32 arg)
 	const auto& clip = m_ctx->draw_state.scissor;
 	const D3D12_RECT scissor{clip.x1, clip.y1, clip.x2, clip.y2};
 	reclaim_batch_capacity();
+    get_current_resource_storage().pending_gpu_work = true;
 
 	std::chrono::time_point<steady_clock> start_duration = steady_clock::now();
 
@@ -260,6 +261,7 @@ void D3D12GSRender::prepare_render_targets(ID3D12GraphicsCommandList *copycmdlis
 	m_targets_bound = true;
 	watch_bound_surfaces(false);
 	restore_bound_surfaces(preserved);
+    get_current_resource_storage().pending_gpu_work = true;
 
 	// write descriptors
 	DXGI_FORMAT dxgi_format = get_color_surface_format(m_ctx->register_state->surface_color());
