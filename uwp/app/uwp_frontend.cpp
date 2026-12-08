@@ -848,7 +848,7 @@ namespace uwp_frontend
 			fs::create_path(pkg_dir);
 
 			// Pass 1, local only (fast): game folders, ISOs and programs in LocalState/games,
-			// games installed into the emulated HDD, LocalState/boot, the bundled test programs,
+			// games installed into the emulated HDD, LocalState/boot,
 			// and firmware/packages/licenses in LocalState, LocalState/firmware and LocalState/packages.
 			for (const auto& e : fs::dir(games_dir))
 			{
@@ -874,11 +874,7 @@ namespace uwp_frontend
 				if (!e.is_directory && is_program_file(e.name))
 					programs.push_back({e.name, "program  ·  boot folder", boot_dir + e.name, nullptr, {}, {}, "Program", "boot folder"});
 			}
-			for (const auto& e : fs::dir(g_host.package_dir + "test/"))
-			{
-				if (!e.is_directory && is_program_file(e.name))
-					programs.push_back({e.name, "bundled test program", g_host.package_dir + "test/" + e.name, nullptr, {}, {}, "Test program", "bundled with the app"});
-			}
+			// Bundled diagnostic ELFs are launched by the test harness, not the game library.
 
 			for (const std::string& dir : {g_host.local_dir, fw_dir, pkg_dir})
 				scan_install_dir(installs, dir);
