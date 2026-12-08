@@ -7,6 +7,7 @@
 #include "Emu/RSX/D3D12/D3D12TextureRemap.h"
 #include "Emu/RSX/D3D12/D3D12Packing.h"
 #include "Emu/RSX/D3D12/D3D12SamplerLod.h"
+#include "Emu/RSX/D3D12/D3D12DisplayTransfer.h"
 #include <bit>
 #include "Emu/RSX/D3D12/d3dx12.h"
 #include <cmath>
@@ -199,7 +200,22 @@ uint4 ps_pack():SV_Target0 {
     const auto half=DirectX::PackedVector::XMConvertFloatToHalf(data.color[lane]);expected[lane]=std::bit_cast<UINT>(DirectX::PackedVector::XMConvertHalfToFloat(half));}
    check_packing(data,expected,true);
   }
+  device->CreateRenderTargetView(source.Get(),nullptr,source_view);
+  unsigned display_cases=0;
+  for(float alpha:{0.f,8.f/255.f,1.f})for(bool ram:{false,true}){
+   winrt::check_hresult(allocator->Reset());winrt::check_hresult(commands->Reset(allocator.Get(),nullptr));
+   auto barrier=CD3DX12_RESOURCE_BARRIER::Transition(source.Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET);commands->ResourceBarrier(1,&barrier);
+   const float color[]{.1f,.5f,.75f,alpha};commands->ClearRenderTargetView(source_view,color,0,nullptr);
+   barrier=CD3DX12_RESOURCE_BARRIER::Transition(source.Get(),D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);commands->ResourceBarrier(1,&barrier);
+   // Fence the clear before resetting this allocator in check().
+   auto snapshot=d3d12::download_plane(device.Get(),queue.Get(),commands.Get(),source.Get(),D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,0);
+   const UINT mapping=argc>1&&std::string(argv[1])=="--unpatched-display"?D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING:d3d12::display_component_mapping(ram);
+   check({{ram?.5f:.1f,ram?.75f:.5f,ram?alpha:.75f,1.f},0,3,0,0},mapping);
+   ++display_cases;
+  }
+  std::printf("D3D12_OPAQUE_DISPLAY_PASS cases=%u RGB unchanged, alpha independent of guest opacity\n",display_cases);
   std::printf("D3D12_PACKING_PASS cases=%u\n",packing_cases);
   std::printf("D3D12_TEXEL_CONVERSION_PASS cases=%u\n",cases);return 0;
  }catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}
 }
+

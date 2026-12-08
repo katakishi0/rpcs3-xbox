@@ -1,0 +1,8 @@
+# Seconds after emulation starts; all input uses the private virtual controller.
+# Capture images establish phase; timestamps alone do not prove gameplay.
+110 start 300
+165 cross 300
+215 cross 300
+repeat 290 350 15 cross 150
+410 move_up 3000
+435 move_right 3000
