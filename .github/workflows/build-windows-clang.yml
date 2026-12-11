@@ -47,7 +47,8 @@ jobs:
       - name: Pre-fetch RPCS3 FFmpeg runtime
         run: |
           set -e
-          sha=$(git -C 3rdparty/ffmpeg rev-parse --short HEAD)
+          # Pinned to the short SHA of the FFmpeg submodule recorded by this source revision.
+          sha=649d9d9
           mkdir -p build-windows-clang/3rdparty
           curl --fail --location --retry 3 \
             "https://github.com/RPCS3/ffmpeg-core/releases/download/${sha}/ffmpeg-mingw-x64.zip" \
