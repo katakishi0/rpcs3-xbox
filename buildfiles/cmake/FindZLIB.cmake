@@ -6,12 +6,13 @@ else()
     if(NOT TARGET ZLIB::ZLIB)
         add_library(ZLIB::ZLIB STATIC IMPORTED GLOBAL)
         if(MSVC)
-            # On MSVC, zlib builds as zs.lib (Release) / zsd.lib (Debug) in per-config subdirectories
+            # The bundled CMake zlib target is named zlibstatic and emits
+            # zlibstatic.lib in a per-configuration subdirectory on MSVC.
             set_target_properties(ZLIB::ZLIB PROPERTIES
-                IMPORTED_LOCATION_RELEASE         "${CMAKE_BINARY_DIR}/3rdparty/zlib/zlib/Release/zs.lib"
-                IMPORTED_LOCATION_DEBUG           "${CMAKE_BINARY_DIR}/3rdparty/zlib/zlib/Debug/zsd.lib"
-                IMPORTED_LOCATION_RELWITHDEBINFO  "${CMAKE_BINARY_DIR}/3rdparty/zlib/zlib/RelWithDebInfo/zs.lib"
-                IMPORTED_LOCATION_MINSIZEREL      "${CMAKE_BINARY_DIR}/3rdparty/zlib/zlib/MinSizeRel/zs.lib")
+                IMPORTED_LOCATION_RELEASE         "${CMAKE_BINARY_DIR}/3rdparty/zlib/zlib/Release/zlibstatic.lib"
+                IMPORTED_LOCATION_DEBUG           "${CMAKE_BINARY_DIR}/3rdparty/zlib/zlib/Debug/zlibstatic.lib"
+                IMPORTED_LOCATION_RELWITHDEBINFO  "${CMAKE_BINARY_DIR}/3rdparty/zlib/zlib/RelWithDebInfo/zlibstatic.lib"
+                IMPORTED_LOCATION_MINSIZEREL      "${CMAKE_BINARY_DIR}/3rdparty/zlib/zlib/MinSizeRel/zlibstatic.lib")
         elseif(WIN32)
             # MinGW: zlib adds an "s" suffix to the static library on Windows → libzs.a
             set_target_properties(ZLIB::ZLIB PROPERTIES
