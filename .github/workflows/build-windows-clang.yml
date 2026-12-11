@@ -41,6 +41,7 @@ jobs:
             mingw-w64-clang-x86_64-vulkan-headers
             mingw-w64-clang-x86_64-vulkan-loader
             mingw-w64-clang-x86_64-SDL2
+            mingw-w64-clang-x86_64-zlib
             mingw-w64-clang-x86_64-python
             p7zip
 
@@ -77,7 +78,7 @@ jobs:
             -DUSE_SYSTEM_FFMPEG=OFF \
             -DUSE_SYSTEM_OPENAL=OFF \
             -DUSE_SYSTEM_CURL=OFF \
-            -DUSE_SYSTEM_ZLIB=OFF \
+            -DUSE_SYSTEM_ZLIB=ON \
             -DUSE_SYSTEM_LIBPNG=OFF \
             -DUSE_SYSTEM_SDL=ON
 
