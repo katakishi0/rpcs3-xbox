@@ -4,7 +4,6 @@ if(NOT MSVC)
     message(FATAL_ERROR "This check requires MSVC or clang-cl and the Windows SDK")
 endif()
 get_filename_component(RPCS3_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
-include(${RPCS3_ROOT}/buildfiles/cmake/MsvcUtf8Includes.cmake)
 include(${RPCS3_ROOT}/rpcs3/Emu/RSX/D3D12/Sources.cmake)
 add_library(rpcs3_d3d12_check STATIC ${RPCS3_D3D12_SOURCES}
     ${RPCS3_ROOT}/rpcs3/Emu/RSX/Core/RSXRendererFactory.cpp)
