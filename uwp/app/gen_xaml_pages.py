@@ -11,6 +11,15 @@ import os
 import sys
 
 DELIM = "__xaml__"
+CHUNK_SIZE = 48 * 1024
+
+
+def emit_raw_string(name, text):
+    chunks = [text[i:i + CHUNK_SIZE] for i in range(0, len(text), CHUNK_SIZE)] or [""]
+    lines = [f"inline constexpr wchar_t k_xaml_{name}[] ="]
+    lines.extend(f'    LR"{DELIM}({chunk}){DELIM}"' for chunk in chunks)
+    lines[-1] += ";"
+    return lines
 
 
 def main():
@@ -23,7 +32,7 @@ def main():
             text = f.read()
         if f"){DELIM}\"" in text:
             raise SystemExit(f"{name} contains the raw string terminator")
-        lines.append(f'inline constexpr wchar_t k_xaml_{name[:-5]}[] = LR"{DELIM}({text}){DELIM}";')
+        lines.extend(emit_raw_string(name[:-5], text))
         lines.append("")
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with open(out, "w", encoding="utf-8", newline="\n") as f:
