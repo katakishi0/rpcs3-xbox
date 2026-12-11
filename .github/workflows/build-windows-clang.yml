@@ -1,0 +1,109 @@
+name: Windows x64 Clang build
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload_artifact:
+        description: 'Upload the .7z package (requires available GitHub Actions storage quota)'
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-clang:
+    name: RPCS3 Windows x64 Clang
+    runs-on: windows-2022
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout source and submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install MSYS2 Clang64 toolchain and dependencies
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            mingw-w64-clang-x86_64-toolchain
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-qt6-base
+            mingw-w64-clang-x86_64-qt6-multimedia
+            mingw-w64-clang-x86_64-qt6-svg
+            mingw-w64-clang-x86_64-vulkan-headers
+            mingw-w64-clang-x86_64-vulkan-loader
+            mingw-w64-clang-x86_64-SDL2
+            mingw-w64-clang-x86_64-python
+            p7zip
+
+      - name: Configure Release build
+        run: |
+          cmake -S . -B build-windows-clang -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DUSE_NATIVE_INSTRUCTIONS=OFF \
+            -DUSE_DISCORD_RPC=OFF \
+            -DUSE_LTO=ON \
+            -DUSE_VULKAN=ON \
+            -DWITH_LLVM=ON \
+            -DBUILD_LLVM=ON \
+            -DLLVM_TARGETS_TO_BUILD=X86 \
+            -DLLVM_BUILD_RUNTIME=OFF \
+            -DLLVM_BUILD_TOOLS=OFF \
+            -DLLVM_INCLUDE_DOCS=OFF \
+            -DLLVM_INCLUDE_EXAMPLES=OFF \
+            -DLLVM_INCLUDE_TESTS=OFF \
+            -DLLVM_INCLUDE_TOOLS=OFF \
+            -DLLVM_INCLUDE_UTILS=OFF \
+            -DUSE_SYSTEM_FFMPEG=OFF \
+            -DUSE_SYSTEM_OPENAL=OFF \
+            -DUSE_SYSTEM_CURL=OFF \
+            -DUSE_SYSTEM_ZLIB=OFF \
+            -DUSE_SYSTEM_LIBPNG=OFF \
+            -DUSE_SYSTEM_SDL=ON
+
+      - name: Build RPCS3
+        run: cmake --build build-windows-clang --parallel 4
+
+      - name: Stage runtime directory
+        run: |
+          set -e
+          test -f build-windows-clang/bin/rpcs3.exe
+          rm -rf package
+          mkdir -p package/qt/plugins/platforms package/qt/plugins/imageformats package/qt/plugins/iconengines
+          cp build-windows-clang/bin/rpcs3.exe package/
+          cp -r bin/data package/data 2>/dev/null || true
+          ldd package/rpcs3.exe | sed -n 's/.*=> \([^ ]*\).*/\1/p' | while read -r dll; do
+            test -f "$dll" && cp -n "$dll" package/ || true
+          done
+          cp /clang64/share/qt6/plugins/platforms/qwindows.dll package/qt/plugins/platforms/ 2>/dev/null || true
+          cp /clang64/share/qt6/plugins/imageformats/*.dll package/qt/plugins/imageformats/ 2>/dev/null || true
+          cp /clang64/share/qt6/plugins/iconengines/*.dll package/qt/plugins/iconengines/ 2>/dev/null || true
+          cp README.md LICENSE package/ 2>/dev/null || true
+          test -f package/rpcs3.exe
+
+      - name: Create requested archive and checksum
+        run: |
+          mkdir -p release
+          7z a -t7z -mx=9 "release/rpcs3-v0.0.44-win64_x86_64_clang.7z" ./package/*
+          sha256sum "release/rpcs3-v0.0.44-win64_x86_64_clang.7z" | tee release/SHA256SUMS.txt
+          du -h release/*
+
+      - name: Upload Windows Clang package
+        if: ${{ inputs.upload_artifact }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: rpcs3-v0.0.44-win64_x86_64_clang
+          path: |
+            release/rpcs3-v0.0.44-win64_x86_64_clang.7z
+            release/SHA256SUMS.txt
+          if-no-files-found: error
