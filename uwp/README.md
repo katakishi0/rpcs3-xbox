@@ -146,37 +146,15 @@ MAKEMSIX=/path/to/makemsix uwp/package/package.sh build-uwp RPCS3Xbox.appx cert.
   A successful login sets PSN to RPCN. The login is saved in `LocalState/rpcs3/rpcn.yml` (the
   same file as desktop RPCS3's, so one can be copied over), with the password stored hashed.
 
-- **Settings > Send logs to the developer** (telemetry, asked once on the first start, Yes focused):
-  see "Telemetry" below.
+### Privacy and local diagnostics
 
-### Telemetry
+Fork builds do not upload telemetry, logs, game identifiers, console identifiers, performance
+reports, or crash reports. The local log files remain available in `LocalState/rpcs3/`, including
+`RPCS3.log`, `RPCS3.prev.log`, `mesa.log`, and `memory.log`.
 
-`uwp/app/uwp_telemetry.cpp` sends events and gzip-compressed logs to `https://rpcs3.emelinhabibovic.de`
-(API: [TELEMETRY_API.md](TELEMETRY_API.md); the server is a separate repository) on one low-priority
-thread with libcurl, only while the user's answer is Yes:
-
-| When | Event | Logs |
-| --- | --- | --- |
-| The user says Yes (first time per install) | `install`, `app_start` | RPCS3.log so far (`app_start`) |
-| Every app start | `app_start` (console model from `AnalyticsInfo.DeviceForm`, OS, firmware, build) | |
-| A game, homebrew or the XMB starts | `game_launch` (title, kind, renderer, decoders, scale, frame limit, shader mode, build) | |
-| Every 10 s while it runs (sent once a minute) | `perf` (fps, longest frame, RSX/GPU/present time, draws, new shaders, busiest PPU threads, SPU load, app memory) and up to 5 `stutter` events (frames of 100 ms or more and 2.5x the average, with the frame's own breakdown and the 1 ms RSX sampler's phases) | |
-| Every minute while it runs | | the new lines of RPCS3.log (`rpcs3_live`, `periodic`) |
-| It stops | `game_exit` (duration, avg/min fps, stutters) | the rest of RPCS3.log (`rpcs3_live`, `game_exit`); the whole RPCS3.log if the server refuses live logs |
-| A fatal error | `crash` (scrubbed message) | the rest of RPCS3.log (`rpcs3_live`, `crash`), or the whole log as above |
-| Start after a run that ended during a game | `crash` (`ended_during_game`) | RPCS3.prev.log, mesa.prev.log, memory.prev.log |
-
-LocalState files: `telemetry_id` (the anonymous UUID v4, shown above the firmware line),
-`telemetry` (`on`/`off`; missing = ask), `telemetry_installed` (the install event was sent) and
-`telemetry_session` (exists while a game runs). Every log line goes through
-`uwp_telemetry_scrub.cpp` first: the RPCN name/password hash/token from `rpcn.yml` and XMB user names
-are replaced wherever they appear, and user folders in paths, emails, IPv4/IPv6/MAC addresses,
-`password=`/`token:`-style values and other players' names in RPCN/NP lines are replaced by
-`<labels>`. Host test: `c++ -std=c++20 -I uwp/app uwp/app/uwp_telemetry_scrub.cpp uwp/app/test/telemetry_scrub_test.cpp`.
-Patch server JSON reader: `c++ -std=c++20 -I uwp/app uwp/app/uwp_patches_json.cpp uwp/app/test/patches_json_test.cpp`.
-Logs over 112 MB are sent as their first 16 and last 96 MB. Failed uploads are retried with backoff
-while the app runs (429 and 5xx; other 4xx are dropped); nothing is queued on disk. The TLS roots
-for curl are compiled in (`uwp_telemetry_roots.inc`), since the Xbox gives apps no system store.
+`uwp/app/uwp_telemetry_scrub.cpp` remains available for local diagnostic tooling and its host test
+can be run with `c++ -std=c++20 -I uwp/app uwp/app/uwp_telemetry_scrub.cpp uwp/app/test/telemetry_scrub_test.cpp`.
+The GitHub release update checker is separate and only reads release metadata.
 
 ### Version and update notice
 
