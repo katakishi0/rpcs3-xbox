@@ -102,13 +102,14 @@ jobs:
       - name: Configure full native D3D12 UWP build
         shell: pwsh
         run: |
+          $zlibInclude = "$env:GITHUB_WORKSPACE/3rdparty/zlib/zlib" -replace '\\', '/'
           cmake -S . -B build-uwp-msvc -G Ninja -DCMAKE_BUILD_TYPE=Release `
             -DRPCS3_UWP=ON -DRPCS3_UWP_D3D12=ON -DUSE_VULKAN=OFF `
             -DWITH_LLVM=ON -DBUILD_LLVM=ON -DLLVM_TARGETS_TO_BUILD=X86 `
             -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF `
             -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_DIA_SDK=OFF `
             -DRPCS3_UWP_FFMPEG_LIB_DIR="$env:GITHUB_WORKSPACE\ffmpeg-install\lib" `
-            -DCMAKE_C_FLAGS="/I$env:GITHUB_WORKSPACE/3rdparty/zlib/zlib" `
+            -DCMAKE_C_FLAGS="/I$zlibInclude" `
             -DUSE_FAUDIO=OFF -DUSE_SDL=OFF -DUSE_LTO=OFF `
             -DUSE_SYSTEM_CURL=OFF -DUSE_SYSTEM_ZLIB=OFF `
             -DUSE_SYSTEM_LIBPNG=OFF -DUSE_SYSTEM_OPENAL=OFF
