@@ -27,9 +27,19 @@ cd "$build"
 	--enable-muxer=avi --enable-muxer=h264 --enable-muxer=mjpeg --enable-muxer=mp4 \
 	--enable-demuxer=h264 --enable-demuxer=m4v --enable-demuxer=mp3 --enable-demuxer=mpegvideo --enable-demuxer=mpegps --enable-demuxer=mjpeg --enable-demuxer=mov \
 	--enable-demuxer=avi --enable-demuxer=aac --enable-demuxer=pmp --enable-demuxer=oma --enable-demuxer=pcm_s16le --enable-demuxer=pcm_s8 --enable-demuxer=wav \
-	--enable-parser=h264 --enable-parser=mpeg4video --enable-parser=mpegaudio --enable-parser=mpegvideo --enable-parser=mjpeg --enable-parser=aac --enable-parser=aac_latm \
-	--enable-protocol=file \
-	--enable-bsf=mjpeg2jpeg
+		--enable-parser=h264 --enable-parser=mpeg4video --enable-parser=mpegaudio --enable-parser=mpegvideo --enable-parser=mjpeg --enable-parser=aac --enable-parser=aac_latm \
+		--enable-protocol=file \
+		--enable-bsf=mjpeg2jpeg
+
+# Git Bash's native make cannot parse the backslash-normalizing awk command
+# emitted by FFmpeg's MSVC dependency generator. Dependency files are not
+# required for this one-shot CI build, so keep compilation enabled and make
+# only the dependency-generation hooks no-ops.
+cat >> ffbuild/config.mak <<'EOF'
+CCDEP=:
+CXXDEP=:
+HOSTCCDEP=:
+EOF
 
 make -j"$jobs"
 make install
