@@ -94,7 +94,10 @@ jobs:
         shell: bash
         run: |
           git clone --depth 1 --branch n8.1 https://github.com/FFmpeg/FFmpeg.git ffmpeg-src
-          bash uwp/toolchain/build-ffmpeg-msvc.sh ffmpeg-src build-ffmpeg ffmpeg-install 4
+          # FFmpeg's out-of-tree Makefile includes the source using an MSYS
+          # /d/... path that the runner's native make cannot resolve. Build
+          # in the cloned tree and keep only the install prefix separate.
+          bash uwp/toolchain/build-ffmpeg-msvc.sh ffmpeg-src ffmpeg-src ffmpeg-install 4
 
       - name: Configure full native D3D12 UWP build
         shell: pwsh
