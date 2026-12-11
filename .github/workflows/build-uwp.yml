@@ -1,0 +1,162 @@
+name: Build Xbox UWP
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_full_package:
+        description: 'Build and sign the complete UWP MSIX (requires dependency URLs below)'
+        required: true
+        default: false
+        type: boolean
+      uwp_crt_package_url:
+        description: 'URL of Microsoft.VCLibs.x64.14.00.appx (signed UWP CRT)'
+        required: false
+        type: string
+      vulkan_runtime_url:
+        description: 'Optional URL of a zip containing Vulkan Dozen/DXC runtime files'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  native-d3d12-check:
+    name: Native D3D12 compile and tests
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Configure Visual Studio environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install CMake and Ninja
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade cmake ninja
+          "$(python -c "import sys; print(sys.prefix)")\Scripts" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Configure native D3D12 check
+        shell: pwsh
+        run: cmake -S uwp/d3d12-check -B build-d3d12-check -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build native D3D12 check
+        shell: pwsh
+        run: cmake --build build-d3d12-check --parallel 4
+
+      - name: Run native D3D12 tests
+        shell: pwsh
+        run: ctest --test-dir build-d3d12-check --output-on-failure
+
+      - name: Upload D3D12 check artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d3d12-check-${{ github.sha }}
+          path: build-d3d12-check/
+          if-no-files-found: warn
+
+  full-uwp-msix:
+    name: Full UWP MSVC build and signed MSIX
+    if: ${{ inputs.run_full_package }}
+    needs: native-d3d12-check
+    runs-on: windows-2022
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Configure Visual Studio environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install build tools
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade cmake ninja
+          "$(python -c "import sys; print(sys.prefix)")\Scripts" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Download and build FFmpeg
+        shell: bash
+        run: |
+          git clone --depth 1 --branch n8.1 https://github.com/FFmpeg/FFmpeg.git ffmpeg-src
+          bash uwp/toolchain/build-ffmpeg-msvc.sh ffmpeg-src build-ffmpeg ffmpeg-install 4
+
+      - name: Configure full native D3D12 UWP build
+        shell: pwsh
+        run: |
+          cmake -S . -B build-uwp-msvc -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            -DRPCS3_UWP=ON -DRPCS3_UWP_D3D12=ON -DUSE_VULKAN=OFF `
+            -DWITH_LLVM=ON -DBUILD_LLVM=ON -DLLVM_TARGETS_TO_BUILD=X86 `
+            -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF `
+            -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_DIA_SDK=OFF `
+            -DRPCS3_UWP_FFMPEG_LIB_DIR="$env:GITHUB_WORKSPACE\ffmpeg-install\lib" `
+            -DUSE_FAUDIO=OFF -DUSE_SDL=OFF -DUSE_LTO=OFF `
+            -DUSE_SYSTEM_CURL=OFF -DUSE_SYSTEM_ZLIB=OFF `
+            -DUSE_SYSTEM_LIBPNG=OFF -DUSE_SYSTEM_OPENAL=OFF
+
+      - name: Build UWP executables and import checker
+        shell: pwsh
+        run: cmake --build build-uwp-msvc --target rpcs3_uwp rpcs3_uwp_importcheck --parallel 8
+
+      - name: Download required signed UWP CRT package
+        shell: pwsh
+        env:
+          CRT_URL: ${{ inputs.uwp_crt_package_url }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:CRT_URL)) {
+            throw 'run_full_package requires uwp_crt_package_url pointing to Microsoft.VCLibs.x64.14.00.appx'
+          }
+          Invoke-WebRequest -Uri $env:CRT_URL -OutFile "$env:GITHUB_WORKSPACE\Microsoft.VCLibs.x64.14.00.appx"
+
+      - name: Download WinUI 2.8 NuGet package
+        shell: pwsh
+        run: Invoke-WebRequest -Uri 'https://www.nuget.org/api/v2/package/Microsoft.UI.Xaml/2.8.7' -OutFile "$env:GITHUB_WORKSPACE\Microsoft.UI.Xaml.2.8.7.nupkg"
+
+      - name: Create temporary package certificate
+        shell: pwsh
+        run: |
+          $password = ConvertTo-SecureString -String 'rpcs3-xbox-ci-only' -AsPlainText -Force
+          New-SelfSignedCertificate -Type Custom -Subject 'CN=RPCS3 Xbox CI' `
+            -KeyUsage DigitalSignature -FriendlyName 'RPCS3 Xbox CI package signing' `
+            -CertStoreLocation 'Cert:\CurrentUser\My' -HashAlgorithm SHA256 `
+            -NotAfter (Get-Date).AddDays(7) | Export-PfxCertificate `
+            -FilePath "$env:GITHUB_WORKSPACE\rpcs3-xbox-ci.pfx" -Password $password
+
+      - name: Package and sign MSIX
+        shell: pwsh
+        env:
+          CRT_PACKAGE: ${{ github.workspace }}\Microsoft.VCLibs.x64.14.00.appx
+        run: |
+          $password = ConvertTo-SecureString -String 'rpcs3-xbox-ci-only' -AsPlainText -Force
+          & "$env:GITHUB_WORKSPACE\uwp\package\package-msvc.ps1" `
+            -BuildDirectory "$env:GITHUB_WORKSPACE\build-uwp-msvc" `
+            -OutputPath "$env:GITHUB_WORKSPACE\artifacts\RPCS3Xbox-${{ github.sha }}.msix" `
+            -CertificatePath "$env:GITHUB_WORKSPACE\rpcs3-xbox-ci.pfx" `
+            -CertificatePassword $password `
+            -UwpCrtPackage $env:CRT_PACKAGE `
+            -WinUiNuget "$env:GITHUB_WORKSPACE\Microsoft.UI.Xaml.2.8.7.nupkg"
+
+      - name: Verify package and publish artifacts
+        shell: pwsh
+        run: |
+          Get-FileHash artifacts/*.msix -Algorithm SHA256 | Format-List
+          Get-ChildItem artifacts | Format-List Name,Length
+
+      - name: Upload signed MSIX and certificate
+        uses: actions/upload-artifact@v4
+        with:
+          name: rpcs3-xbox-uwp-${{ github.sha }}
+          path: |
+            artifacts/*.msix
+            artifacts/*.cer
+          if-no-files-found: error
