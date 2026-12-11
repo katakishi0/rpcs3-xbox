@@ -12,8 +12,8 @@ import sys
 
 DELIM = "__xaml__"
 # MSVC's per-literal limit is measured in bytes; wchar_t literals use two bytes
-# per character on Windows, so keep each generated chunk comfortably below 64 KiB.
-CHUNK_SIZE = 16 * 1024
+# per character on Windows. Keep chunks at 4 KiB for margin across toolsets.
+CHUNK_SIZE = 4 * 1024
 
 
 def emit_raw_string(name, text):
