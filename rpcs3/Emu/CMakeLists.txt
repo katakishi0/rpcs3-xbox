@@ -65,11 +65,6 @@ target_include_directories(rpcs3_emu
 if(RPCS3_UWP_D3D12)
     include(RSX/D3D12/Sources.cmake)
     target_sources(rpcs3_emu PRIVATE ${RPCS3_D3D12_SOURCES})
-    # Migrate objects generated before the localized include-prefix correction.
-    # Such objects recorded zero header dependencies and can retain old layouts.
-    set_property(SOURCE ${RPCS3_D3D12_SOURCES}
-        "${CMAKE_CURRENT_SOURCE_DIR}/RSX/Core/RSXRendererFactory.cpp"
-        APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/buildfiles/cmake/MsvcUtf8Includes.cmake")
     set_source_files_properties(${RPCS3_D3D12_SOURCES} PROPERTIES
         COMPILE_DEFINITIONS WINAPI_FAMILY=WINAPI_FAMILY_APP)
     target_compile_definitions(rpcs3_emu PUBLIC HAVE_D3D12)
