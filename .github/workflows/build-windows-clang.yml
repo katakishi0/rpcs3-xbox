@@ -44,6 +44,15 @@ jobs:
             mingw-w64-clang-x86_64-python
             p7zip
 
+      - name: Pre-fetch RPCS3 FFmpeg runtime
+        run: |
+          set -e
+          sha=$(git -C 3rdparty/ffmpeg rev-parse --short HEAD)
+          mkdir -p build-windows-clang/3rdparty
+          curl --fail --location --retry 3 \
+            "https://github.com/RPCS3/ffmpeg-core/releases/download/${sha}/ffmpeg-mingw-x64.zip" \
+            -o build-windows-clang/3rdparty/ffmpeg.zip
+
       - name: Configure Release build
         run: |
           cmake -S . -B build-windows-clang -G Ninja \
