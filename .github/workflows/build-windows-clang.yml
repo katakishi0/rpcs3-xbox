@@ -8,6 +8,11 @@ on:
         required: true
         default: false
         type: boolean
+      fallback_upload:
+        description: 'If GitHub upload fails, publish the package anonymously to Gofile'
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -118,3 +123,15 @@ jobs:
             release/rpcs3-v0.0.44-win64_x86_64_clang.7z
             release/SHA256SUMS.txt
           if-no-files-found: error
+
+      - name: Fallback upload to Gofile
+        if: ${{ failure() && inputs.fallback_upload }}
+        run: |
+          set -e
+          response=$(curl --fail --location --retry 2 \
+            -X POST https://upload.gofile.io/uploadfile \
+            -F "file=@release/rpcs3-v0.0.44-win64_x86_64_clang.7z")
+          printf '%s\n' "$response"
+          link=$(printf '%s' "$response" | python -c 'import json, sys; print(json.load(sys.stdin)["data"]["downloadPage"])')
+          printf 'Gofile download page: %s\n' "$link"
+          printf 'Gofile download page: %s\n' "$link" >> "$GITHUB_STEP_SUMMARY"
