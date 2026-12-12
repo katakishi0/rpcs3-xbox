@@ -123,10 +123,28 @@ jobs:
         env:
           CRT_URL: ${{ inputs.uwp_crt_package_url }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:CRT_URL)) {
-            throw 'run_full_package requires uwp_crt_package_url pointing to Microsoft.VCLibs.x64.14.00.appx'
+          $sdkPackage = Get-ChildItem `
+            "${env:ProgramFiles(x86)}\Microsoft SDKs\Windows Kits\10\ExtensionSDKs" `
+            -Filter 'Microsoft.VCLibs.x64.14.00.appx' -File -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\Appx\\Retail\\x64\\' } |
+            Select-Object -First 1
+          if ($sdkPackage) {
+            Copy-Item $sdkPackage.FullName "$env:GITHUB_WORKSPACE\Microsoft.VCLibs.x64.14.00.appx"
+            Write-Host "Using signed UWP CRT from Windows SDK: $($sdkPackage.FullName)"
+          } else {
+            if ([string]::IsNullOrWhiteSpace($env:CRT_URL)) {
+              throw 'No Windows SDK UWP CRT found and uwp_crt_package_url was not provided'
+            }
+            Invoke-WebRequest -Uri $env:CRT_URL -OutFile "$env:GITHUB_WORKSPACE\Microsoft.VCLibs.x64.14.00.appx"
           }
-          Invoke-WebRequest -Uri $env:CRT_URL -OutFile "$env:GITHUB_WORKSPACE\Microsoft.VCLibs.x64.14.00.appx"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $runtime = [IO.Compression.ZipFile]::OpenRead("$env:GITHUB_WORKSPACE\Microsoft.VCLibs.x64.14.00.appx")
+          try {
+            $names = $runtime.Entries.Name
+            foreach ($required in @('msvcp140_app.dll', 'vcruntime140_app.dll')) {
+              if ($required -notin $names) { throw "UWP CRT package is missing $required" }
+            }
+          } finally { $runtime.Dispose() }
 
       - name: Download WinUI 2.8 NuGet package
         shell: pwsh
