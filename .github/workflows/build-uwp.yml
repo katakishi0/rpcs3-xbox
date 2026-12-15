@@ -14,8 +14,9 @@ on:
         default: false
         type: boolean
       vulkan_runtime_url:
-        description: 'Optional URL of a zip containing Vulkan Dozen/DXC runtime files'
+        description: 'MSIX/zip URL containing vulkan_dzn.dll, DXC and Mesa/DXC licenses'
         required: false
+        default: 'https://github.com/rodrigoandrigo/rpcs3-xbox/releases/download/0.1.35.48/RPCS3Xbox-D3D12-LLVM-x64-0.1.35.48-InternalResolution.msix'
         type: string
 
 permissions:
@@ -86,6 +87,27 @@ jobs:
           python -m pip install --upgrade cmake ninja
           "$(python -c "import sys; print(sys.prefix)")\Scripts" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
+      - name: Download Vulkan-Headers and the UWP Dozen runtime
+        shell: pwsh
+        env:
+          VULKAN_RUNTIME_URL: ${{ inputs.vulkan_runtime_url }}
+        run: |
+          git clone --depth 1 https://github.com/KhronosGroup/Vulkan-Headers.git Vulkan-Headers
+          $runtimeArchive = Join-Path $env:RUNNER_TEMP 'rpcs3-vulkan-runtime.zip'
+          Invoke-WebRequest -Uri $env:VULKAN_RUNTIME_URL -OutFile $runtimeArchive
+          $runtimeDirectory = Join-Path $env:GITHUB_WORKSPACE 'vulkan-runtime'
+          New-Item -ItemType Directory -Force -Path $runtimeDirectory | Out-Null
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [IO.Compression.ZipFile]::OpenRead($runtimeArchive)
+          try {
+            foreach ($runtimeFile in @('vulkan_dzn.dll', 'dxcompiler.dll', 'dxil.dll', 'Mesa-LICENSE.rst', 'Mesa-MIT-LICENSE.txt', 'DXC-LICENSE.txt')) {
+              $entry = $archive.GetEntry($runtimeFile)
+              if (!$entry) { throw "Vulkan runtime is missing $runtimeFile" }
+              [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $runtimeDirectory $runtimeFile), $true)
+            }
+          } finally { $archive.Dispose() }
+          Write-Host "Vulkan runtime staged in $runtimeDirectory"
+
       - name: Download and build FFmpeg
         shell: bash
         run: |
@@ -95,12 +117,13 @@ jobs:
           # in the cloned tree and keep only the install prefix separate.
           bash uwp/toolchain/build-ffmpeg-msvc.sh ffmpeg-src ffmpeg-src ffmpeg-install 4
 
-      - name: Configure full native D3D12 UWP build
+      - name: Configure full Vulkan/Dozen UWP build
         shell: pwsh
         run: |
           $zlibInclude = "$env:GITHUB_WORKSPACE/3rdparty/zlib/zlib" -replace '\\', '/'
           cmake -S . -B build-uwp-msvc -G Ninja -DCMAKE_BUILD_TYPE=Release `
-            -DRPCS3_UWP=ON -DRPCS3_UWP_D3D12=ON -DUSE_VULKAN=OFF `
+            -DRPCS3_UWP=ON -DRPCS3_UWP_D3D12=ON -DUSE_VULKAN=ON `
+            -DRPCS3_UWP_VULKAN_INCLUDE_DIR="$env:GITHUB_WORKSPACE/Vulkan-Headers/include" `
             -DWITH_LLVM=ON -DBUILD_LLVM=ON -DLLVM_TARGETS_TO_BUILD=X86 `
             -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF `
             -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_DIA_SDK=OFF `
@@ -162,12 +185,25 @@ jobs:
             -CertificatePath "$env:GITHUB_WORKSPACE\rpcs3-xbox-ci.pfx" `
             -CertificatePassword $password `
             -UwpCrtPackage $env:CRT_PACKAGE `
-            -WinUiNuget "$env:GITHUB_WORKSPACE\Microsoft.UI.Xaml.2.8.7.nupkg"
+            -WinUiNuget "$env:GITHUB_WORKSPACE\Microsoft.UI.Xaml.2.8.7.nupkg" `
+            -VulkanRuntimeDirectory "$env:GITHUB_WORKSPACE\vulkan-runtime"
 
       - name: Verify package and publish artifacts
         shell: pwsh
         run: |
-          Get-FileHash artifacts/*.msix -Algorithm SHA256 | Format-List
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $package = Get-ChildItem artifacts\*.msix | Select-Object -First 1
+          $zip = [IO.Compression.ZipFile]::OpenRead($package.FullName)
+          try {
+            $names = $zip.Entries.Name
+            foreach ($required in @('vulkan_dzn.dll', 'dxcompiler.dll', 'dxil.dll', 'Mesa-LICENSE.rst', 'Mesa-MIT-LICENSE.txt', 'DXC-LICENSE.txt', 'msvcp140_app.dll', 'vcruntime140_app.dll')) {
+              if ($required -notin $names) { throw "MSIX is missing $required" }
+            }
+            foreach ($forbidden in @('msvcp140.dll', 'vcruntime140.dll', 'ucrtbase.dll')) {
+              if ($forbidden -in $names) { throw "Desktop CRT leaked into MSIX: $forbidden" }
+            }
+          } finally { $zip.Dispose() }
+          Get-FileHash $package.FullName -Algorithm SHA256 | Format-List
           Get-ChildItem artifacts | Format-List Name,Length
 
       - name: Upload signed MSIX and certificate
