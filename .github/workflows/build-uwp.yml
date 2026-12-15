@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       run_full_package:
-        description: 'Build and sign the complete UWP MSIX (requires dependency URLs below)'
+        description: 'Build and sign the complete Xbox UWP MSIX'
         required: true
         default: false
         type: boolean
@@ -13,10 +13,6 @@ on:
         required: true
         default: false
         type: boolean
-      uwp_crt_package_url:
-        description: 'URL of Microsoft.VCLibs.x64.14.00.appx (signed UWP CRT)'
-        required: false
-        type: string
       vulkan_runtime_url:
         description: 'Optional URL of a zip containing Vulkan Dozen/DXC runtime files'
         required: false
@@ -120,23 +116,17 @@ jobs:
 
       - name: Download required signed UWP CRT package
         shell: pwsh
-        env:
-          CRT_URL: ${{ inputs.uwp_crt_package_url }}
         run: |
           $sdkPackage = Get-ChildItem `
             "${env:ProgramFiles(x86)}\Microsoft SDKs\Windows Kits\10\ExtensionSDKs" `
             -Filter 'Microsoft.VCLibs.x64.14.00.appx' -File -Recurse -ErrorAction SilentlyContinue |
             Where-Object { $_.FullName -match '\\Appx\\Retail\\x64\\' } |
             Select-Object -First 1
-          if ($sdkPackage) {
-            Copy-Item $sdkPackage.FullName "$env:GITHUB_WORKSPACE\Microsoft.VCLibs.x64.14.00.appx"
-            Write-Host "Using signed UWP CRT from Windows SDK: $($sdkPackage.FullName)"
-          } else {
-            if ([string]::IsNullOrWhiteSpace($env:CRT_URL)) {
-              throw 'No Windows SDK UWP CRT found and uwp_crt_package_url was not provided'
-            }
-            Invoke-WebRequest -Uri $env:CRT_URL -OutFile "$env:GITHUB_WORKSPACE\Microsoft.VCLibs.x64.14.00.appx"
+          if (!$sdkPackage) {
+            throw 'Signed UWP CRT framework was not found in the Windows SDK'
           }
+          Copy-Item $sdkPackage.FullName "$env:GITHUB_WORKSPACE\Microsoft.VCLibs.x64.14.00.appx"
+          Write-Host "Using signed UWP CRT from Windows SDK: $($sdkPackage.FullName)"
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $runtime = [IO.Compression.ZipFile]::OpenRead("$env:GITHUB_WORKSPACE\Microsoft.VCLibs.x64.14.00.appx")
           try {

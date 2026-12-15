@@ -11,7 +11,7 @@ Forks of this repository are not affiliated with this project, and I can't vouch
 
 **Proof of concept.** 
 This is an unofficial, experimental port of the [RPCS3](https://rpcs3.net)
-PlayStation 3 emulator to Xbox Series X|S as a UWP app (Developer Mode). It is **not** supported by
+PlayStation 3 emulator to Xbox One/Series as a UWP app (Developer Mode). It is **not** supported by
 the RPCS3 team, so please don't ask them for help with it. Expect crashes, slow games and rough edges.
 
 The port is about 99% vibecoded: written with AI assistance (Claude), steered and checked with my
@@ -72,7 +72,7 @@ its code and shaders and can take several minutes; later starts use the cache.
 
 ## Installing on your Xbox
 
-You need an Xbox Series X|S in **Developer Mode**, a PC on the same network, a **USB drive or
+You need an Xbox One/Series console in **Developer Mode**, a PC on the same network, a **USB drive or
 external hard drive** (the emulated PS3 hard drive, games and caches live there; the app's own
 storage is far too small), and your own PS3 firmware file (`PS3UPDAT.PUP`, 4.93 is tested) and games.
 

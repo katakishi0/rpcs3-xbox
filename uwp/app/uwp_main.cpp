@@ -1,4 +1,4 @@
-// RPCS3 UWP shell for Xbox Series X|S Dev Mode.
+// RPCS3 UWP shell for Xbox One/Series Dev Mode.
 //
 // On launch it sets up RPCS3's folders in the app's LocalState and shows the controller
 // menu (uwp_frontend.cpp): game list, firmware installer, settings. An empty

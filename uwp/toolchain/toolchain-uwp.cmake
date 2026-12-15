@@ -1,4 +1,4 @@
-# Cross-compile RPCS3 for x64 UWP (Xbox Series X|S Dev Mode) from Linux.
+# Cross-compile RPCS3 for x64 UWP (Xbox One/Series Dev Mode) from Linux.
 # Uses Zig's bundled clang + libc++ + mingw-w64 (UCRT) as the toolchain: pip install ziglang
 set(CMAKE_SYSTEM_NAME Windows)
 set(CMAKE_SYSTEM_PROCESSOR AMD64)

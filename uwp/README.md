@@ -1,7 +1,8 @@
 # RPCS3 for Xbox (UWP, Dev Mode)
 
 Unofficial proof-of-concept port of the RPCS3 PlayStation 3 emulator to a UWP app for Xbox
-Series X|S in Developer Mode. Not supported by the RPCS3 team; don't ask them for help with it.
+Xbox One/Series in Developer Mode. The package targets the Xbox UWP device family and does not use
+the Windows Desktop CRT. Not supported by the RPCS3 team; don't ask them for help with it.
 For installing a release, see the [main README](../README.md); this page is the technical side.
 
 The port is one app package (`RPCS3Xbox`): a XAML controller menu (games, installs, settings) plus

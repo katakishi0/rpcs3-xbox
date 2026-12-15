@@ -4,7 +4,6 @@ param(
     [Parameter(Mandatory)][string]$OutputPath,
     [Parameter(Mandatory)][string]$CertificatePath,
     [Security.SecureString]$CertificatePassword = (New-Object Security.SecureString),
-    [string]$CrtDirectory,
     [string]$UwpCrtPackage,
     [Parameter(Mandatory)][string]$WinUiNuget,
     [string]$VulkanRuntimeDirectory,
@@ -60,18 +59,20 @@ if ($UwpCrtPackage) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $runtimeZip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $UwpCrtPackage).Path)
     try {
+        $runtimeNames = $runtimeZip.Entries.Name
+        foreach ($required in @('msvcp140_app.dll', 'vcruntime140_app.dll')) {
+            if ($required -notin $runtimeNames) {
+                throw "The supplied CRT is not the UWP App CRT; missing $required"
+            }
+        }
         foreach ($entry in $runtimeZip.Entries) {
             if ($entry.Name.EndsWith('.dll', [StringComparison]::OrdinalIgnoreCase)) {
                 [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $layout $entry.Name))
             }
         }
     } finally { $runtimeZip.Dispose() }
-} elseif ($CrtDirectory) {
-    foreach ($runtime in Get-ChildItem -LiteralPath $CrtDirectory -Filter '*.dll' -File) {
-        Copy-Item -LiteralPath $runtime.FullName -Destination $layout
-    }
 } else {
-    throw 'Specify the UWP CRT framework Appx with -UwpCrtPackage or an App CRT DLL directory with -CrtDirectory'
+    throw 'Specify the signed UWP CRT framework Appx with -UwpCrtPackage'
 }
 Copy-Item -LiteralPath (Join-Path $redist 'd3dcompiler_47.dll') -Destination $layout
 $vulkanEnabled = Select-String -LiteralPath (Join-Path $buildRoot 'CMakeCache.txt') -Pattern '^USE_VULKAN:BOOL=ON$' -Quiet
