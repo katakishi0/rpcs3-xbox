@@ -28,7 +28,12 @@ namespace vk
 		case rsx::primitive_type::quad_strip:
 			return { VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, false };
 		case rsx::primitive_type::triangle_fan:
-#ifndef __APPLE__
+#if defined(RPCS3_UWP)
+			// Xbox One Fat's Dozen runtime cannot create the ExecuteIndirect
+			// command signature used to rewrite Vulkan triangle fans. Expand the
+			// primitive into a TriangleList in RPCS3 instead.
+			return { VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, true };
+#elif !defined(__APPLE__)
 			return { VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN, false };
 #endif
 		case rsx::primitive_type::quads:

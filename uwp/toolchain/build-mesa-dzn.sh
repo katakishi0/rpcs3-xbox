@@ -16,10 +16,17 @@ git -C "$1" apply --check "$tc/mesa-dzn-psolib.patch" 2>/dev/null && git -C "$1"
 git -C "$1" apply --check "$tc/mesa-dzn-empty-copy.patch" 2>/dev/null && git -C "$1" apply "$tc/mesa-dzn-empty-copy.patch"
 # Clip image-to-image copies to the images (RPCS3 overshoots after a resolution scale change; D3D12 on the Xbox then fails Close()).
 git -C "$1" apply --check "$tc/mesa-dzn-copy-clamp.patch" 2>/dev/null && git -C "$1" apply "$tc/mesa-dzn-copy-clamp.patch"
+# Xbox One Fat rejects Dozen's optional triangle-fan ExecuteIndirect signature.  Keep
+# device creation alive and expand triangle fans in RPCS3's UWP Vulkan backend.
+git -C "$1" apply --unidiff-zero --recount --check "$tc/mesa-dzn-xbox-one.patch" 2>/dev/null && git -C "$1" apply --unidiff-zero --recount "$tc/mesa-dzn-xbox-one.patch"
 # D3D12 command-list call tracer (logs the last calls when a command list fails to close).
 cp "$tc/mesa-dzn_trace.c" "$1/src/microsoft/vulkan/dzn_trace.c"
 cp "$tc/mesa-dzn_trace_macros.h" "$1/src/microsoft/vulkan/dzn_trace_macros.h"
-meson setup --wipe "$2" "$1" --cross-file "$tc/meson-cross-uwp.ini" --buildtype=release \
+cross_file="$2/meson-cross-uwp.generated.ini"
+sed -e "s|@TOOLCHAIN_DIR@|$tc|g" \
+    -e "s|@IMPLIB_DIR@|${UWP_IMPLIB_DIR:-$PWD/build/uwp-implibs}|g" \
+    "$tc/meson-cross-uwp.ini" > "$cross_file"
+meson setup --wipe "$2" "$1" --cross-file "$cross_file" --buildtype=release \
 	-Dvulkan-drivers=microsoft-experimental -Dgallium-drivers= -Dopengl=false -Dgles1=disabled -Dgles2=disabled \
 	-Degl=disabled -Dglx=disabled -Dplatforms=windows -Dllvm=disabled -Dzlib=disabled -Dzstd=disabled \
 	-Dexpat=disabled -Dbuild-tests=false -Dmicrosoft-clc=disabled -Dspirv-to-dxil=false -Dvideo-codecs=

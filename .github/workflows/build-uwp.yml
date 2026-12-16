@@ -137,6 +137,18 @@ jobs:
         shell: pwsh
         run: cmake --build build-uwp-msvc --target rpcs3_uwp rpcs3_uwp_importcheck --parallel 8
 
+      - name: Build patched Mesa Dozen runtime for Xbox One
+        shell: bash
+        run: |
+          python -m pip install --upgrade ziglang meson ninja
+          git clone --depth 1 --branch mesa-26.2.5 https://gitlab.freedesktop.org/mesa/mesa.git mesa-src
+          command -v llvm-dlltool || { echo 'llvm-dlltool is required to build the UWP Dozen import libraries'; exit 1; }
+          export UWP_IMPLIB_DIR="$GITHUB_WORKSPACE/build-uwp-msvc/uwp-implibs"
+          bash uwp/toolchain/build-mesa-dzn.sh "$GITHUB_WORKSPACE/mesa-src" "$GITHUB_WORKSPACE/build-dzn"
+          test -s "$GITHUB_WORKSPACE/build-dzn/src/microsoft/vulkan/vulkan_dzn.dll"
+          cp "$GITHUB_WORKSPACE/build-dzn/src/microsoft/vulkan/vulkan_dzn.dll" "$GITHUB_WORKSPACE/vulkan-runtime/vulkan_dzn.dll"
+          printf 'Mesa Dozen source: mesa-26.2.5\nXbox One command-signature fallback: enabled\n' > "$GITHUB_WORKSPACE/vulkan-runtime/vulkan_dzn.build.txt"
+
       - name: Download required signed UWP CRT package
         shell: pwsh
         run: |
@@ -203,6 +215,9 @@ jobs:
               if ($forbidden -in $names) { throw "Desktop CRT leaked into MSIX: $forbidden" }
             }
           } finally { $zip.Dispose() }
+          $dzn = Get-Item vulkan-runtime\vulkan_dzn.dll
+          if ($dzn.Length -lt 100000) { throw "Patched vulkan_dzn.dll is unexpectedly small: $($dzn.Length) bytes" }
+          Write-Host "Using locally built patched Dozen: $($dzn.Length) bytes"
           Get-FileHash $package.FullName -Algorithm SHA256 | Format-List
           Get-ChildItem artifacts | Format-List Name,Length
 

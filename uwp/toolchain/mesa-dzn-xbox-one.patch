@@ -1,0 +1,17 @@
+diff --git a/src/microsoft/vulkan/dzn_meta.c b/src/microsoft/vulkan/dzn_meta.c
+index 8c50b59..13a4813 100644
+--- a/src/microsoft/vulkan/dzn_meta.c
++++ b/src/microsoft/vulkan/dzn_meta.c
+@@ -406,2 +406,10 @@ dzn_meta_triangle_fan_rewrite_index_init(struct dzn_device *device,
+-                                                   (void **)&meta->cmd_sig)))
+-      ret = vk_error(instance, VK_ERROR_INITIALIZATION_FAILED);
++                                                   (void **)&meta->cmd_sig))) {
++      /* Xbox One Fat can expose D3D12 but reject this optional command signature.
++       * RPCS3's UWP Vulkan path expands triangle fans before submission, so this
++       * meta path is not required.  Do not abort device creation or leave a
++       * partially initialized meta object that later gets dereferenced. */
++      mesa_logw("dzn: triangle-fan rewrite command signature unavailable; disabling this meta path");
++      ret = VK_SUCCESS;
++      goto out;
++   }
++   meta->supported = true;
