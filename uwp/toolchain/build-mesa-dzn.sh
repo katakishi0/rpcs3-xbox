@@ -4,6 +4,7 @@
 # Run after the RPCS3 CMake configure step, which creates uwp-implibs (see meson-cross-uwp.ini).
 set -e
 tc=$(dirname "$(realpath "$0")")
+build_dir=$(cygpath -u "$2" 2>/dev/null || printf '%s' "$2")
 # Port patch (also adds dzn_trace.c to meson.build): expose VK_EXT_shader_uniform_buffer_unsized_array (RPCS3 shader interpreter needs it).
 git -C "$1" apply --check "$tc/mesa-dzn-uwp.patch" 2>/dev/null && git -C "$1" apply "$tc/mesa-dzn-uwp.patch"
 # Sampled depth images (D16/D32 + SAMPLED) as typeless resources when D3D12 has no castable-format list (Xbox).
@@ -22,12 +23,12 @@ git -C "$1" apply --unidiff-zero --recount --check "$tc/mesa-dzn-xbox-one.patch"
 # D3D12 command-list call tracer (logs the last calls when a command list fails to close).
 cp "$tc/mesa-dzn_trace.c" "$1/src/microsoft/vulkan/dzn_trace.c"
 cp "$tc/mesa-dzn_trace_macros.h" "$1/src/microsoft/vulkan/dzn_trace_macros.h"
-cross_file="$2/meson-cross-uwp.generated.ini"
+cross_file="$build_dir/meson-cross-uwp.generated.ini"
 sed -e "s|@TOOLCHAIN_DIR@|$tc|g" \
     -e "s|@IMPLIB_DIR@|${UWP_IMPLIB_DIR:-$PWD/build/uwp-implibs}|g" \
     "$tc/meson-cross-uwp.ini" > "$cross_file"
-meson setup --wipe "$2" "$1" --cross-file "$cross_file" --buildtype=release \
+meson setup --wipe "$build_dir" "$1" --cross-file "$cross_file" --buildtype=release \
 	-Dvulkan-drivers=microsoft-experimental -Dgallium-drivers= -Dopengl=false -Dgles1=disabled -Dgles2=disabled \
 	-Degl=disabled -Dglx=disabled -Dplatforms=windows -Dllvm=disabled -Dzlib=disabled -Dzstd=disabled \
 	-Dexpat=disabled -Dbuild-tests=false -Dmicrosoft-clc=disabled -Dspirv-to-dxil=false -Dvideo-codecs=
-ninja -C "$2"
+ninja -C "$build_dir"

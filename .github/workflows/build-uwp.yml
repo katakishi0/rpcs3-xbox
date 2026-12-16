@@ -140,14 +140,15 @@ jobs:
       - name: Build patched Mesa Dozen runtime for Xbox One
         shell: bash
         run: |
+          workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
           python -m pip install --upgrade ziglang meson ninja
-          git clone --depth 1 --branch mesa-26.2.5 https://gitlab.freedesktop.org/mesa/mesa.git mesa-src
+          git clone --depth 1 --branch mesa-26.2.5 https://gitlab.freedesktop.org/mesa/mesa.git "$workspace/mesa-src"
           command -v llvm-dlltool || { echo 'llvm-dlltool is required to build the UWP Dozen import libraries'; exit 1; }
-          export UWP_IMPLIB_DIR="$GITHUB_WORKSPACE/build-uwp-msvc/uwp-implibs"
-          bash uwp/toolchain/build-mesa-dzn.sh "$GITHUB_WORKSPACE/mesa-src" "$GITHUB_WORKSPACE/build-dzn"
-          test -s "$GITHUB_WORKSPACE/build-dzn/src/microsoft/vulkan/vulkan_dzn.dll"
-          cp "$GITHUB_WORKSPACE/build-dzn/src/microsoft/vulkan/vulkan_dzn.dll" "$GITHUB_WORKSPACE/vulkan-runtime/vulkan_dzn.dll"
-          printf 'Mesa Dozen source: mesa-26.2.5\nXbox One command-signature fallback: enabled\n' > "$GITHUB_WORKSPACE/vulkan-runtime/vulkan_dzn.build.txt"
+          export UWP_IMPLIB_DIR="$workspace/build-uwp-msvc/uwp-implibs"
+          bash "$workspace/uwp/toolchain/build-mesa-dzn.sh" "$workspace/mesa-src" "$workspace/build-dzn"
+          test -s "$workspace/build-dzn/src/microsoft/vulkan/vulkan_dzn.dll"
+          cp "$workspace/build-dzn/src/microsoft/vulkan/vulkan_dzn.dll" "$workspace/vulkan-runtime/vulkan_dzn.dll"
+          printf 'Mesa Dozen source: mesa-26.2.5\nXbox One command-signature fallback: enabled\n' > "$workspace/vulkan-runtime/vulkan_dzn.build.txt"
 
       - name: Download required signed UWP CRT package
         shell: pwsh
