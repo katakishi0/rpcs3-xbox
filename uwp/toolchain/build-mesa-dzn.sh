@@ -25,7 +25,9 @@ git -C "$1" apply --unidiff-zero --recount --check "$tc/mesa-dzn-xbox-one.patch"
 cp "$tc/mesa-dzn_trace.c" "$1/src/microsoft/vulkan/dzn_trace.c"
 cp "$tc/mesa-dzn_trace_macros.h" "$1/src/microsoft/vulkan/dzn_trace_macros.h"
 cross_file="$build_dir/meson-cross-uwp.generated.ini"
+bash_path=$(cygpath -m "$(command -v bash)")
 sed -e "s|@TOOLCHAIN_DIR@|$tc|g" \
+    -e "s|@BASH_PATH@|$bash_path|g" \
     -e "s|@IMPLIB_DIR@|${UWP_IMPLIB_DIR:-$PWD/build/uwp-implibs}|g" \
     "$tc/meson-cross-uwp.ini" > "$cross_file"
 meson_args=""
