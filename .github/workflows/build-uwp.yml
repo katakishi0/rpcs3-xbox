@@ -145,6 +145,8 @@ jobs:
           git clone --depth 1 --branch mesa-26.2.5 https://gitlab.freedesktop.org/mesa/mesa.git "$workspace/mesa-src"
           command -v llvm-dlltool || { echo 'llvm-dlltool is required to build the UWP Dozen import libraries'; exit 1; }
           export UWP_IMPLIB_DIR="$workspace/build-uwp-msvc/uwp-implibs"
+          zig_dir=$(python -c 'import os, ziglang; print(os.path.dirname(ziglang.__file__))')
+          bash "$workspace/uwp/toolchain/mkimplibs.sh" "$zig_dir" "$UWP_IMPLIB_DIR"
           bash "$workspace/uwp/toolchain/build-mesa-dzn.sh" "$workspace/mesa-src" "$workspace/build-dzn"
           test -s "$workspace/build-dzn/src/microsoft/vulkan/vulkan_dzn.dll"
           cp "$workspace/build-dzn/src/microsoft/vulkan/vulkan_dzn.dll" "$workspace/vulkan-runtime/vulkan_dzn.dll"
