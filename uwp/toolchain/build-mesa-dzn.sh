@@ -28,7 +28,11 @@ cross_file="$build_dir/meson-cross-uwp.generated.ini"
 sed -e "s|@TOOLCHAIN_DIR@|$tc|g" \
     -e "s|@IMPLIB_DIR@|${UWP_IMPLIB_DIR:-$PWD/build/uwp-implibs}|g" \
     "$tc/meson-cross-uwp.ini" > "$cross_file"
-meson setup --wipe "$build_dir" "$1" --cross-file "$cross_file" --buildtype=release \
+meson_args=""
+if [ -f "$build_dir/meson-private/coredata.dat" ]; then
+	meson_args="--wipe"
+fi
+meson setup $meson_args "$build_dir" "$1" --cross-file "$cross_file" --buildtype=release \
 	-Dvulkan-drivers=microsoft-experimental -Dgallium-drivers= -Dopengl=false -Dgles1=disabled -Dgles2=disabled \
 	-Degl=disabled -Dglx=disabled -Dplatforms=windows -Dllvm=disabled -Dzlib=disabled -Dzstd=disabled \
 	-Dexpat=disabled -Dbuild-tests=false -Dmicrosoft-clc=disabled -Dspirv-to-dxil=false -Dvideo-codecs=
