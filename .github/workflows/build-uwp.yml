@@ -141,7 +141,7 @@ jobs:
         shell: bash
         run: |
           workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
-          python -m pip install --upgrade ziglang meson ninja
+          python -m pip install --upgrade ziglang meson ninja Mako
           git clone --depth 1 --branch mesa-26.2.5 https://gitlab.freedesktop.org/mesa/mesa.git "$workspace/mesa-src"
           command -v llvm-dlltool || { echo 'llvm-dlltool is required to build the UWP Dozen import libraries'; exit 1; }
           export UWP_IMPLIB_DIR="$workspace/build-uwp-msvc/uwp-implibs"
