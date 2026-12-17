@@ -1,8 +1,37 @@
+diff --git a/src/microsoft/vulkan/dzn_cmd_buffer.c b/src/microsoft/vulkan/dzn_cmd_buffer.c
+index 3227505..364541f 100644
+--- a/src/microsoft/vulkan/dzn_cmd_buffer.c
++++ b/src/microsoft/vulkan/dzn_cmd_buffer.c
+@@ -3846,0 +3847,4 @@ dzn_cmd_buffer_triangle_fan_rewrite_index(struct dzn_cmd_buffer *cmdbuf,
++   enum dzn_index_type index_type =
++      dzn_index_type_from_dxgi_format(cmdbuf->state.ib.view.Format, false);
++   if (!device->triangle_fan[index_type].supported)
++      return VK_ERROR_FEATURE_NOT_PRESENT;
+@@ -3876,2 +3879,0 @@ dzn_cmd_buffer_triangle_fan_rewrite_index(struct dzn_cmd_buffer *cmdbuf,
+-   enum dzn_index_type index_type =
+-      dzn_index_type_from_dxgi_format(cmdbuf->state.ib.view.Format, false);
 diff --git a/src/microsoft/vulkan/dzn_meta.c b/src/microsoft/vulkan/dzn_meta.c
-index 8c50b59..13a4813 100644
+index 8c50b59..b78b015 100644
 --- a/src/microsoft/vulkan/dzn_meta.c
 +++ b/src/microsoft/vulkan/dzn_meta.c
-@@ -406,2 +406,10 @@ dzn_meta_triangle_fan_rewrite_index_init(struct dzn_device *device,
+@@ -242 +242 @@ dzn_meta_triangle_fan_rewrite_index_finish(struct dzn_device *device,
+-   if (meta->root_sig)
++   if (meta->root_sig) {
+@@ -244 +244,3 @@ dzn_meta_triangle_fan_rewrite_index_finish(struct dzn_device *device,
+-   if (meta->pipeline_state)
++      meta->root_sig = NULL;
++   }
++   if (meta->pipeline_state) {
+@@ -246 +248,3 @@ dzn_meta_triangle_fan_rewrite_index_finish(struct dzn_device *device,
+-   if (meta->cmd_sig)
++      meta->pipeline_state = NULL;
++   }
++   if (meta->cmd_sig) {
+@@ -247,0 +252,3 @@ dzn_meta_triangle_fan_rewrite_index_finish(struct dzn_device *device,
++      meta->cmd_sig = NULL;
++   }
++   meta->supported = false;
+@@ -406,2 +413,11 @@ dzn_meta_triangle_fan_rewrite_index_init(struct dzn_device *device,
 -                                                   (void **)&meta->cmd_sig)))
 -      ret = vk_error(instance, VK_ERROR_INITIALIZATION_FAILED);
 +                                                   (void **)&meta->cmd_sig))) {
@@ -11,7 +40,15 @@ index 8c50b59..13a4813 100644
 +       * meta path is not required.  Do not abort device creation or leave a
 +       * partially initialized meta object that later gets dereferenced. */
 +      mesa_logw("dzn: triangle-fan rewrite command signature unavailable; disabling this meta path");
++      dzn_meta_triangle_fan_rewrite_index_finish(device, old_index_type);
 +      ret = VK_SUCCESS;
 +      goto out;
 +   }
 +   meta->supported = true;
+diff --git a/src/microsoft/vulkan/dzn_private.h b/src/microsoft/vulkan/dzn_private.h
+index eb90bba..53bc112 100644
+--- a/src/microsoft/vulkan/dzn_private.h
++++ b/src/microsoft/vulkan/dzn_private.h
+@@ -142,0 +143,2 @@ struct dzn_meta_triangle_fan_rewrite_index {
++   /* Xbox One D3D12 may reject this optional ExecuteIndirect signature. */
++   bool supported;
