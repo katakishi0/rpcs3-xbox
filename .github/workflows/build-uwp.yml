@@ -20,7 +20,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   native-d3d12-check:
@@ -233,3 +233,18 @@ jobs:
             artifacts/*.msix
             artifacts/*.cer
           if-no-files-found: error
+
+      - name: Publish signed MSIX and certificate to GitHub Release
+        if: ${{ !inputs.upload_artifacts }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: uwp-xbox-one-${{ github.run_id }}
+          name: RPCS3 Xbox One UWP ${{ github.run_id }}
+          body: |
+            Build UWP para Xbox One Fat, com Mesa Dozen corrigido.
+            Commit: ${{ github.sha }}
+            Upload de artifacts desativado para evitar a cota do GitHub Actions.
+          files: |
+            artifacts/*.msix
+            artifacts/*.cer
+          fail_on_unmatched_files: true
