@@ -1023,9 +1023,13 @@ namespace
 			Emu.SetUsr("00000001");
 			Emu.Init();
 
-			// Preserve the renderer saved by Settings. Marker files are explicit
-			// diagnostic overrides; do not overwrite the user's choice each launch.
-			const bool use_null = fs::is_file(g_local_dir + "null_renderer");
+				// Preserve the renderer saved by Settings after the first boot. A fresh
+				// Xbox installation starts on Null so a Dozen/device crash cannot prevent
+				// the shell and XMB from opening; create LocalState/vulkan_renderer to
+				// opt into Vulkan/Dozen for the renderer test.
+				const bool use_null = fs::is_file(g_local_dir + "null_renderer");
+				const bool force_vulkan = fs::is_file(g_local_dir + "vulkan_renderer");
+				const bool first_boot = !fs::is_file(g_local_dir + "rpcs3/config.yml");
 			auto backend = g_cfg.video.renderer.get();
 #ifdef HAVE_VULKAN
 			if (backend != video_renderer::vulkan
@@ -1041,7 +1045,8 @@ namespace
 #ifdef HAVE_VULKAN
 			if (fs::is_file(g_local_dir + "vulkan_renderer")) backend = video_renderer::vulkan;
 #endif
-			g_cfg.video.renderer.set(use_null ? video_renderer::null : backend);
+				g_cfg.video.renderer.set((use_null || (first_boot && !force_vulkan)) ? video_renderer::null : backend);
+				sys_log.always()("UWP: safe first boot: %s", first_boot && !force_vulkan ? "yes" : "no");
 			sys_log.always()("UWP: renderer: %s", g_cfg.video.renderer.get());
 			// XAudio2 sound; an empty LocalState/null_audio file turns it off.
 			const bool null_audio = fs::is_file(g_local_dir + "null_audio");
